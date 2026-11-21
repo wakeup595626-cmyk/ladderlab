@@ -31,9 +31,6 @@ jobs:
         run: npm ci
 
       - name: Verify tests, types, lint, and build
-        env:
-          VITE_SUPABASE_URL: ${{ secrets.VITE_SUPABASE_URL }}
-          VITE_SUPABASE_ANON_KEY: ${{ secrets.VITE_SUPABASE_ANON_KEY }}
         run: npm run check
 
       # examples/ 是 AI 生成工程的验收靶子：这里用和网页导入完全相同的源码

@@ -167,7 +167,7 @@ test.describe('整包备份并发恢复', () => {
       message: '第二次确认后应按备份内容恢复',
     }).toBe(projectName)
     // 恢复是一次新的保存：内容回到备份，但版本必须晚于页面 B 的新版本，
-    // 否则云同步会把刚恢复的工程判成旧快照。
+    // 否则项目库会把刚恢复的工程判成旧版本。
     expect((await readStoredProject(page, fixture.project.id))?.savedAt)
       .toBeGreaterThan(newer?.savedAt ?? 0)
   })

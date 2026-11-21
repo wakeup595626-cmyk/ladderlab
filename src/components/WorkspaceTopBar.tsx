@@ -27,7 +27,6 @@ import {
   SaveIcon,
   StepIcon,
   UndoIcon,
-  UserIcon,
 } from './Icons'
 
 export interface WorkspaceTopBarProps {
@@ -66,12 +65,9 @@ export interface WorkspaceTopBarProps {
   onNewProject: () => void
   onGuide: () => void
   onAbout: () => void
-  onOpenAccount: () => void
   /** 本机安全副本数量：0 时入口仍然保留，只是不显示份数。 */
   recoveryBackupCount?: number
   onOpenRecoveryBackups: () => void
-  accountStatus?: 'disabled' | 'signed-out' | 'signed-in'
-  accountEmail?: string | null
   theme: ThemePreference
   onTheme: (theme: ThemePreference) => void
 }
@@ -107,15 +103,11 @@ export default function WorkspaceTopBar({
   onNewProject,
   onGuide,
   onAbout,
-  onOpenAccount,
   recoveryBackupCount = 0,
   onOpenRecoveryBackups,
-  accountStatus = 'disabled',
-  accountEmail = null,
   theme,
   onTheme,
 }: WorkspaceTopBarProps) {
-  const cloudSave = accountStatus === 'signed-in'
   const [menuOpen, setMenuOpen] = useState(false)
   const [fileMenuOpen, setFileMenuOpen] = useState(false)
   const [fileMenuKind, setFileMenuKind] = useState<'export' | 'file'>('export')
@@ -730,19 +722,19 @@ export default function WorkspaceTopBar({
           type="button"
           className={`wb-save-button is-${saveStatus}${saveBlocked ? ' is-blocked' : ''}`}
           onClick={onSaveProject}
-          aria-label={cloudSave ? '保存并同步到当前账号' : '保存到本机项目库'}
+          aria-label="保存到本机项目库"
           aria-busy={saveStatus === 'saving'}
           aria-keyshortcuts="Control+S Meta+S"
           title={
             saveStatus === 'saving'
               ? '正在保存工程，请稍候'
               : saveStatus === 'saved'
-                ? cloudSave ? '已保存，正在同步到当前账号' : '已保存到本机项目库'
+                ? '已保存到本机项目库'
                 : saveStatus === 'error'
                   ? '保存未完成，点击查看原因'
                   : saveBlocked
                     ? '项目库需要处理，点击查看原因并导出备份'
-                    : cloudSave ? '保存到本机并同步到当前账号 (Ctrl+S)' : '保存到本机项目库 (Ctrl+S)'
+                    : '保存到本机项目库 (Ctrl+S)'
           }
         >
           {saveStatus === 'saved'
@@ -922,31 +914,6 @@ export default function WorkspaceTopBar({
             </div>
           )}
         </div>
-
-        <button
-          type="button"
-          className={`wb-account${accountStatus === 'signed-in' ? ' is-signed-in' : ''}`}
-          onClick={() => {
-            setMenuOpen(false)
-            setFileMenuOpen(false)
-            onOpenAccount()
-          }}
-          title={
-            accountStatus === 'signed-in'
-              ? `已登录 ${accountEmail ?? ''}：账号与云同步`
-              : accountStatus === 'disabled'
-                ? '账号与云同步（本机尚未配置云端）'
-                : '登录后项目会跟着账号走'
-          }
-          aria-label={accountStatus === 'signed-in' ? '账号与云同步，已登录' : '登录或注册账号'}
-        >
-          <UserIcon size={17} />
-          <span className="wb-account-label">
-            {accountStatus === 'signed-in'
-              ? (accountEmail ?? '').split('@')[0] || '账号'
-              : '登录'}
-          </span>
-        </button>
 
         <div className="overflow wb-more" ref={menuRef}>
           <button

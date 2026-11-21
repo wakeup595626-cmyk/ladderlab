@@ -4,11 +4,10 @@ import { CloseIcon } from './Icons'
 
 interface AboutDialogProps {
   open: boolean
-  signedIn: boolean
   onClose: () => void
 }
 
-export default function AboutDialog({ open, signedIn, onClose }: AboutDialogProps) {
+export default function AboutDialog({ open, onClose }: AboutDialogProps) {
   const closeRef = useRef<HTMLButtonElement>(null)
   const dialogRef = useModalFocus<HTMLElement>(open, onClose, closeRef)
 
@@ -45,11 +44,7 @@ export default function AboutDialog({ open, signedIn, onClose }: AboutDialogProp
           <div><dt>用途</dt><dd>搭梯形图、修改参数、观察扫描能流，用于课程练习与课堂演示。</dd></div>
           <div>
             <dt>数据</dt>
-            <dd>
-              {signedIn
-                ? '工程保存在本机，并在登录状态下同步到当前账号；退出账号或离线时仍可继续编辑。'
-                : '工程只保存在当前浏览器；登录账号后可同步到云端。导出的 JSON 只属于 LadderLab。'}
-            </dd>
+            <dd>工程只保存在当前浏览器；换设备请导出 JSON 再导入。导出的 JSON 只属于 LadderLab。</dd>
           </div>
           <div><dt>边界</dt><dd>不是西门子官方产品，也不导入、下载或兼容 S7 工程文件。</dd></div>
         </dl>

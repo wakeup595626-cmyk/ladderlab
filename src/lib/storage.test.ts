@@ -13,7 +13,6 @@ import {
   readRawSavedProgram,
   readRecoveryBackup,
   saveProgram,
-  setProgramDraftScope,
 } from './storage'
 
 const LEGACY_STORAGE_KEY = 'ladderlab.project.v1'
@@ -82,7 +81,6 @@ beforeEach(() => {
 })
 
 afterEach(() => {
-  setProgramDraftScope('')
   vi.unstubAllGlobals()
   vi.restoreAllMocks()
 })
@@ -476,37 +474,23 @@ describe('storage', () => {
     expect(storage.getItem('unrelated')).toBe('ignored')
   })
 
-  it('refuses to delete a recovery key outside the active account scope', () => {
-    // 真实键形如 ladderlab.project.v1.recovery.@u-xxxx + ISO 时间戳。
-    const otherAccountKey = RECOVERY_KEY_PREFIX + '@u-bbbbbbbbbbbb' + '2025-01-01T08:00:00.000Z'
-    storage.setItem(otherAccountKey, 'other account')
-    setProgramDraftScope('u-aaaaaaaaaaaa')
+  it('refuses to delete a key that is not a recovery copy', () => {
+    storage.setItem('unrelated', 'keep me')
 
-    expect(deleteRecoveryBackup(otherAccountKey)).toBe(false)
-    expect(readRecoveryBackup(otherAccountKey)).toBe('other account')
+    expect(deleteRecoveryBackup('unrelated')).toBe(false)
+    expect(storage.getItem('unrelated')).toBe('keep me')
   })
 
-  it('clears only the active account recovery copies', () => {
-    setProgramDraftScope('u-aaaaaaaaaaaa')
-    const firstKey = archiveRecoveryCopy('{"scope":"a1"}')
-    const secondKey = archiveRecoveryCopy('{"scope":"a2"}')
+  it('clears every recovery copy at once', () => {
+    const firstKey = archiveRecoveryCopy('{"copy":"a1"}')
+    const secondKey = archiveRecoveryCopy('{"copy":"a2"}')
     if (!firstKey || !secondKey) throw new Error('expected two recovery copies')
     expect(listRecoveryBackups()).toHaveLength(2)
 
-    setProgramDraftScope('u-bbbbbbbbbbbb')
-    const otherKey = archiveRecoveryCopy('{"scope":"b"}')
-    expect(otherKey).toBeTruthy()
-
-    setProgramDraftScope('u-aaaaaaaaaaaa')
     expect(clearRecoveryBackups()).toBe(2)
     expect(listRecoveryBackups()).toHaveLength(0)
     expect(readRecoveryBackup(firstKey)).toBeNull()
     expect(readRecoveryBackup(secondKey)).toBeNull()
-
-    setProgramDraftScope('u-bbbbbbbbbbbb')
-    expect(listRecoveryBackups()).toHaveLength(1)
-    expect(clearRecoveryBackups()).toBe(1)
-    expect(listRecoveryBackups()).toHaveLength(0)
   })
 
   it('reports corrupt state when storage cannot be read', () => {
@@ -521,50 +505,5 @@ describe('storage', () => {
     expect(loaded.backupKey).toBeUndefined()
     expect(loaded.copies).toEqual([])
     expect(loaded.message).toContain('SecurityError')
-  })
-})
-
-describe('storage account scope', () => {
-  it('keeps each account draft in its own key space', () => {
-    setProgramDraftScope('u-aaaaaaaaaaaa')
-    const first = saveProgram({ ...starterProgram(), name: 'A 的工程' })
-    expect(first.ok).toBe(true)
-
-    setProgramDraftScope('u-bbbbbbbbbbbb')
-    expect(loadSavedProgram()).toEqual({ status: 'none' })
-    expect(readRawSavedProgram()).toBeNull()
-    expect(getLastSavedAt()).toBeNull()
-    expect(saveProgram({ ...starterProgram(), name: 'B 的工程' }).ok).toBe(true)
-
-    setProgramDraftScope('u-aaaaaaaaaaaa')
-    const loaded = loadSavedProgram()
-    if (loaded.status !== 'ok') throw new Error('expected saved A draft')
-    expect(loaded.program.name).toBe('A 的工程')
-  })
-
-  it('does not hand the guest legacy draft to a signed-in account', () => {
-    storage.setItem(LEGACY_STORAGE_KEY, JSON.stringify({ ...starterProgram(), name: '游客工程' }))
-    setProgramDraftScope('u-111111111111')
-    expect(loadSavedProgram()).toEqual({ status: 'none' })
-    expect(readRawSavedProgram()).toBeNull()
-  })
-
-  it('scopes recovery copies to the active account', () => {
-    setProgramDraftScope('u-aaaaaaaaaaaa')
-    const firstKey = archiveRecoveryCopy('{"scope":"a"}')
-    expect(firstKey).toBeTruthy()
-    expect(listRecoveryBackups()).toHaveLength(1)
-
-    setProgramDraftScope('u-bbbbbbbbbbbb')
-    expect(listRecoveryBackups()).toHaveLength(0)
-    const secondKey = archiveRecoveryCopy('{"scope":"b"}')
-    expect(secondKey).toBeTruthy()
-    expect(secondKey).not.toBe(firstKey)
-    expect(listRecoveryBackups()).toHaveLength(1)
-
-    setProgramDraftScope('u-aaaaaaaaaaaa')
-    expect(listRecoveryBackups()).toHaveLength(1)
-    // 两份副本真的都写在 localStorage 里，只是各自只在自己的作用域可见。
-    expect(recoveryKeys()).toHaveLength(2)
   })
 })

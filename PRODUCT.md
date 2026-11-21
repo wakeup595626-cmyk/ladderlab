@@ -40,9 +40,8 @@ web
   离线打开已缓存版本。
 - 六套课程实验与若干快速示例。
 - v14 / v21 指令档案只控制指令可用性，不读取真实 TIA 工程。
-- React + TypeScript + Vite 静态站点；默认纯本机可用，不登录也能完整使用。
-- 可选 Supabase 账号与云同步：未配置 `VITE_SUPABASE_URL` / `VITE_SUPABASE_ANON_KEY`
-  时不发送云端请求，账号按钮只显示接入说明；配置后每个账号只看到自己的工程（云端 RLS + 本机分区双重隔离）。
+- React + TypeScript + Vite 静态站点；固定游客模式，没有登录、注册、账号或云同步。
+- 梯形图、变量表和命名工程只保存在当前浏览器；跨设备迁移依靠工程 JSON 或整包备份。
 
 ## Brand Commitments
 

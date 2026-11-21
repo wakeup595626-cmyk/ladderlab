@@ -30,7 +30,6 @@ hardware.
 - Derive a reference sequential-function view from recognisable step, state, or cycle
   patterns in the current ladder program.
 - Install the web app for offline use after the first successful load.
-- Optionally connect a user-owned Supabase project for account-based cloud storage.
 
 The complete Chinese guide, shortcut reference, simulation semantics, and browser
 acceptance workflow live in [docs/GUIDE.md](docs/GUIDE.md).
@@ -75,11 +74,11 @@ FBD, HMI, TIA Portal projects, or downloadable code for a physical PLC.
 
 ## Data boundaries
 
-Without Supabase configuration, projects remain in the current browser and are not uploaded.
-When the user configures and signs in to their own Supabase project, that account's projects
-are synchronised to the selected project; share links, favourites, and interface preferences
-remain local. Browser-site data removal also removes local projects, so important work should
-be exported as `.ladderlab.json`.
+LadderLab always runs in guest mode, with no sign-in, registration, account, or cloud sync.
+Projects, share links, favourites, and interface preferences remain in the current browser
+and are never uploaded. Browser-site data removal also removes local projects, so important
+work should be exported as `.ladderlab.json` or a complete project-library backup before
+clearing site data or moving to another computer.
 
 ## Safety and scope
 

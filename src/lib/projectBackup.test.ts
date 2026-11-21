@@ -372,7 +372,7 @@ describe('restoring into the project library', () => {
     const saved = await saveNamedProject({ name: '版本恢复', program: namedProgram('版本恢复', '本机版本') })
     if (!saved.ok) throw new Error('expected the fixture project to save')
     const before = Date.now()
-    // 备份比本机版本更旧：如果没有换发新版本号，云同步会把它当成过期快照丢弃。
+    // 备份比本机版本更旧：恢复必须换发新版本号，否则它会被当成过期版本。
     const backup: SavedProject = {
       ...saved.project,
       savedAt: saved.project.savedAt - 10_000,

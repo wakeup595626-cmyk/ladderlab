@@ -14,10 +14,7 @@ import {
 import './App.css'
 import './Shell.css'
 import AboutDialog from './components/AboutDialog'
-import AccountDialog from './components/AccountDialog'
 import CoachStrip from './components/CoachStrip'
-import { useCloudAccount } from './lib/cloud/useCloudAccount'
-import { libraryScopeForUser } from './lib/cloud/scope'
 import {
   estimateStoragePressure,
   formatStorageBytes,
@@ -113,18 +110,16 @@ import {
   SHARE_LINK_SOFT_LIMIT,
 } from './lib/shareLink'
 import { saveLatestNamedProject } from './lib/latestProjectSave'
+import { consumeLegacyAccountMigrationNotice } from './lib/legacyAccountMigration'
 import {
   archiveBrokenProjectRecord,
-  applySyncedProjects,
   deleteSavedProject as removeSavedProjectFromLibrary,
   importSavedProjectBackup,
   isProjectLibraryStorageKey,
-  readProjectLibraryInScope,
   readActiveSavedProjectId,
   readProjectLibrary,
   repairSavedProjectRecord,
   saveNamedProject,
-  setProjectLibraryScope,
   writeActiveSavedProjectId,
   type BrokenSavedProject,
   type SaveNamedProjectResult,
@@ -175,7 +170,6 @@ import {
   parseProgramDraft,
   readRecoveryBackup,
   saveProgram,
-  setProgramDraftScope,
   type LoadSavedProgramResult,
   type RecoveryBackup,
 } from './lib/storage'
@@ -647,16 +641,6 @@ function chainLengthAtPath(nodes: LadderNode[], chain: number[]): number | null 
 
 export default function App() {
   const { confirm, dialog: confirmDialog } = useConfirmDialog()
-  const account = useCloudAccount()
-  const [accountOpen, setAccountOpen] = useState(false)
-  const [guestProjectCount, setGuestProjectCount] = useState(0)
-  // 从重置邮件回跳时直接打开账号面板，用户不必猜“下一步点哪里”。
-  useEffect(() => {
-    // oxlint-disable-next-line react/set-state-in-effect -- 外部邮件回跳是副作用，必须同步打开面板
-    if (account.recovery) setAccountOpen(true)
-  }, [account.recovery])
-  // 云同步回调要挂在保存/删除里，但那些回调的依赖数组不该被整个 account 对象拖着重算。
-  const scheduleCloudSyncRef = useRef<() => void>(() => {})
   const [startupState] = useState<StartupState>(() => {
     const resolved = resolveStartupState(loadSavedProgram(), readProjectLibrary())
     return {
@@ -1037,20 +1021,6 @@ export default function App() {
     return () => window.removeEventListener('storage', onStorage)
   }, [applyLibrarySnapshot])
 
-  // 登录态变化就切换本机项目库作用域：每个账号只看到自己的项目，
-  // 退出后回到未登录作用域，原来本机的东西一个字都不会被别人看到。
-  const cloudUserId = account.user?.id ?? null
-  const syncedUserIdRef = useRef<string | null | undefined>(undefined)
-
-  useEffect(() => {
-    scheduleCloudSyncRef.current = account.scheduleSync
-  }, [account.scheduleSync])
-
-  const syncCloudNowRef = useRef(account.syncNow)
-  useEffect(() => {
-    syncCloudNowRef.current = account.syncNow
-  }, [account.syncNow])
-
   const notify = useCallback((
     message: string,
     options?: {
@@ -1078,6 +1048,14 @@ export default function App() {
     })
   }, [])
 
+  // 旧账号工程合并结果由启动流程（main.tsx）提前算好；这里只负责显示一次。
+  // 在 effect 内消费，避免 StrictMode 的重复渲染先取走提示。
+  useEffect(() => {
+    const notice = consumeLegacyAccountMigrationNotice()
+    if (!notice) return
+    notify(notice.message, { tone: notice.tone })
+  }, [notify])
+
   /**
    * 单击元件只打开就地操作数气泡：它绝对定位在元件旁，不占布局宽度，
    * 也不拉起右侧参数面板，所以画布始终保持居中。
@@ -1098,47 +1076,6 @@ export default function App() {
       setMobilePanel((panel) => (panel === 'properties' ? 'none' : panel))
     }
   }, [program])
-
-  /** 打开账号面板时顺手点一下本机“未登录”项目数量，决定要不要展示迁移入口。 */
-  const openAccount = useCallback(() => {
-    const guest = readProjectLibraryInScope('', () => readProjectLibrary())
-    setGuestProjectCount(guest.status === 'ok' ? guest.projects.length : 0)
-    setAccountOpen(true)
-  }, [])
-
-  const refreshLibraryFromStorage = useCallback(() => {
-    const latest = readProjectLibrary()
-    if (latest.status === 'ok') applyLibrarySnapshot(latest.projects, latest.broken)
-  }, [applyLibrarySnapshot])
-
-  // 未登录时攒下的项目对每个账号都可见但互不共享，所以迁移只在用户明确点击时
-  // 复制一份进当前账号；同 ID 的已经不在了的才补，避免覆盖账号里已经改过的版本。
-  const importGuestProjects = useCallback(async () => {
-    const guest = readProjectLibraryInScope('', () => readProjectLibrary())
-    if (guest.status !== 'ok') {
-      notify('读取未登录项目失败，请先导出备份再重试', { tone: 'error' })
-      return
-    }
-    const current = readProjectLibrary()
-    const existing = new Set(current.status === 'ok' ? current.projects.map((item) => item.id) : [])
-    const incoming = guest.projects.filter((item) => !existing.has(item.id))
-    if (incoming.length === 0) {
-      setGuestProjectCount(0)
-      notify(current.status === 'ok' && guest.projects.length > 0
-        ? '这些未登录项目已经在当前账号里了，没有重复导入'
-        : '本机没有可导入的未登录项目')
-      return
-    }
-    const result = await applySyncedProjects({ upserts: incoming })
-    if (!result.ok) {
-      notify(result.message ?? '云同步写入失败，请稍后重试', { tone: 'error' })
-      return
-    }
-    applyLibrarySnapshot(result.projects, result.broken)
-    setGuestProjectCount(0)
-    notify(`已把 ${incoming.length} 个未登录项目复制进当前账号，正在同步到云端`)
-    scheduleCloudSyncRef.current()
-  }, [applyLibrarySnapshot, notify])
 
   const showIssues = useCallback((issues: ProgramIssue[]) => {
     if (issues.length > 0) setIssuesDialog(issues)
@@ -1211,94 +1148,6 @@ export default function App() {
   useEffect(() => {
     writeActiveSavedProjectId(activeSavedProjectRef.current?.id ?? null)
   }, [])
-
-  /**
-   * 账号切换：先把当前草稿写回旧作用域，再切项目库与草稿分区，最后按新作用域
-   * 重新解析启动状态。这样 A 退出、B 登录时，编辑器不会继续显示 A 的程序，
-   * 也不会把 A 的内容自动保存进 B 的键里。
-   */
-  useEffect(() => {
-    if (syncedUserIdRef.current === cloudUserId) return
-    const firstRun = syncedUserIdRef.current === undefined
-    syncedUserIdRef.current = cloudUserId
-    // 首屏作用域已由 main.tsx 在渲染前设好，启动状态也已经按它解析过。
-    if (firstRun) return
-
-    if (saveTimerRef.current !== null) {
-      window.clearTimeout(saveTimerRef.current)
-      saveTimerRef.current = null
-    }
-    if (saveRetryTimerRef.current !== null) {
-      window.clearTimeout(saveRetryTimerRef.current)
-      saveRetryTimerRef.current = null
-    }
-    saveRetryAttemptRef.current = 0
-    // 写入时仍处于旧作用域：这份内容属于即将离开的账号（或游客）。
-    if (savingEnabledRef.current && !remoteConflictRef.current) {
-      const leaving = activeSavedProjectRef.current
-      saveProgram(latestProgramRef.current, {
-        projectId: leaving?.id ?? null,
-        baseSavedAt: leaving?.savedAt ?? null,
-      })
-    }
-
-    const nextScope = libraryScopeForUser(cloudUserId)
-    setProjectLibraryScope(nextScope)
-    setProgramDraftScope(nextScope)
-    const resolved = resolveStartupState(loadSavedProgram(), readProjectLibrary())
-    const library = resolved.library
-    // oxlint-disable-next-line react/set-state-in-effect -- 账号切换后必须按新存储分区重建界面状态
-    if (library.status === 'ok') applyLibrarySnapshot(library.projects, library.broken)
-    else setProjectLibraryError(library.message)
-
-    const nextProgram = ensureTrailingBlankRung(resolved.initialProgram)
-    const nextCorrupt = resolved.startup.status === 'corrupt' ? resolved.startup : null
-    setCorruptProject(nextCorrupt)
-    setSavingEnabled(!nextCorrupt)
-    savingEnabledRef.current = !nextCorrupt
-    setHistory({ past: [], present: nextProgram, future: [] })
-    latestProgramRef.current = nextProgram
-    lastPersistedProgramRef.current = resolved.startup.status === 'ok' ? nextProgram : null
-    lastDraftStampRef.current = resolved.lastSavedAt
-    projectBaselineProgramRef.current = resolved.baselineProgram
-    saveDirtyRef.current = false
-    lastSaveFailureRef.current = null
-    remoteConflictRef.current = Boolean(resolved.initialConflict)
-    remoteConflictDataRef.current = resolved.initialConflict
-    setRemoteConflict(resolved.initialConflict)
-    activeSavedProjectRef.current = resolved.activeProject
-    setActiveSavedProject(resolved.activeProject)
-    writeActiveSavedProjectId(resolved.activeProject?.id ?? null)
-    setLastSavedAt(resolved.lastSavedAt)
-    setSaveError(null)
-    setSavePending(false)
-    setRunning(false)
-    setRuntime(createRuntime(nextProgram))
-    const opening = preferredRung(nextProgram)
-    setSelection(opening ? { rungId: opening.id, path: null } : null)
-    setFavoriteTargetRungId(opening?.id ?? null)
-    setInsertCursor(null)
-    setMergeArmed(null)
-    setQuickEdit(null)
-    setBackups(listRecoveryBackups())
-    setRawDownloaded(false)
-    setStorageNoticeDismissed(false)
-  }, [applyLibrarySnapshot, cloudUserId])
-
-  // 必须排在上面切换作用域的 effect 之后：登录后的第一次同步要读新账号的分区。
-  useEffect(() => {
-    if (!cloudUserId) return
-    void syncCloudNowRef.current()
-  }, [cloudUserId])
-
-  // 同步可能排队重跑，统一以 lastSync 变化作为“可以刷新项目列表”的信号。
-  useEffect(() => {
-    if (!cloudUserId || !account.lastSync) return
-    const latest = readProjectLibrary()
-    // oxlint-disable-next-line react/set-state-in-effect -- 同步完成是外部事件，需要刷新项目列表
-    if (latest.status === 'ok') applyLibrarySnapshot(latest.projects, latest.broken)
-    else setProjectLibraryError(latest.message)
-  }, [account.lastSync, applyLibrarySnapshot, cloudUserId])
 
   // 存储配额预警：启动时估一次，之后每次自动保存成功最多每分钟复测一次。
   // estimate() 只是浏览器给的近似值，读不到时保持静默，绝不影响编辑。
@@ -1489,9 +1338,6 @@ export default function App() {
   const finishNamedSave = useCallback((project: SavedProject, closeDialog: boolean) => {
     commitSavedProjectName(project)
     saveLatestProgram()
-    // 本机写入成功就已经安全了；云端只是排队在后台补一刀，失败不会影响本地保存。
-    scheduleCloudSyncRef.current()
-    const cloudSave = account.status === 'signed-in'
     const settlement = settleSupersededConflict(project.savedAt)
     if (closeDialog) {
       setSaveDialogOpen(false)
@@ -1499,18 +1345,14 @@ export default function App() {
     }
     if (settlement === 'cleared') {
       notify(
-        cloudSave
-          ? `已保存「${project.name}」，正在同步到当前账号；另一标签页的版本已存为恢复副本`
-          : `已保存「${project.name}」到本机项目库；另一标签页的版本已存为恢复副本`,
+        `已保存「${project.name}」到本机项目库；另一标签页的版本已存为恢复副本`,
       )
     } else if (settlement === 'archive-failed') {
       notify(`已保存「${project.name}」，但另一标签页版本暂存失败；请先导出本页工程备份`, { tone: 'error' })
     } else {
-      notify(cloudSave
-        ? `已保存「${project.name}」，正在同步到当前账号`
-        : `已保存「${project.name}」到本机项目库`)
+      notify(`已保存「${project.name}」到本机项目库`)
     }
-  }, [account.status, commitSavedProjectName, notify, saveLatestProgram, settleSupersededConflict])
+  }, [commitSavedProjectName, notify, saveLatestProgram, settleSupersededConflict])
 
   const handleSaveNamedProject = useCallback(async (name: string): Promise<SaveNamedProjectResult> => {
     const outcome = await persistLatestNamedProject(name)
@@ -3394,12 +3236,9 @@ export default function App() {
   }
 
   const handleDeleteSavedProject = async (saved: SavedProject) => {
-    const cloudSave = account.status === 'signed-in'
     const accepted = await confirm({
-      title: cloudSave ? `删除项目「${saved.name}」？` : `从本机项目库删除「${saved.name}」？`,
-      description: cloudSave
-        ? '这会删除本机项目，并在同步时同时删除当前账号的云端副本；当前编辑区内容不会改变。'
-        : '只删除浏览器里的这份命名项目，当前编辑区内容不会改变。',
+      title: `从本机项目库删除「${saved.name}」？`,
+      description: '只删除浏览器里的这份命名项目，当前编辑区内容不会改变。',
       confirmLabel: '删除',
       danger: true,
     })
@@ -3413,10 +3252,7 @@ export default function App() {
     }
     applyLibrarySnapshot(result.projects, result.broken)
     if (saved.id === activeSavedProjectId) setActiveProject(null)
-    notify(cloudSave
-      ? `已删除「${saved.name}」，同步完成后云端副本也会移除`
-      : `已从本机项目库删除「${saved.name}」`)
-    scheduleCloudSyncRef.current()
+    notify(`已从本机项目库删除「${saved.name}」`)
   }
 
   const handleRepairBrokenProject = async (record: BrokenSavedProject) => {
@@ -4127,11 +3963,8 @@ export default function App() {
         onCopyShareLink={() => void copyShareLink()}
         onGuide={() => setGuideOpen(true)}
         onAbout={() => setAboutOpen(true)}
-        onOpenAccount={openAccount}
         recoveryBackupCount={backups.length}
         onOpenRecoveryBackups={() => setRecoveryOpen(true)}
-        accountStatus={account.status}
-        accountEmail={account.user?.email ?? null}
         theme={theme}
         onTheme={handleTheme}
       />
@@ -4576,7 +4409,6 @@ export default function App() {
 
       <ProjectDrawer
         open={mobilePanel === 'project'}
-        signedIn={account.status === 'signed-in'}
         program={program}
         activeRungId={activeRungId}
         savedProjects={savedProjects}
@@ -4746,8 +4578,6 @@ export default function App() {
         onRestore={importSavedProjectBackup}
         onRestored={(projects, broken) => {
           applyLibrarySnapshot(projects, broken)
-          // 恢复产生的是新版本，登录状态下要立刻推上云端，而不是等下一次手动保存。
-          scheduleCloudSyncRef.current()
           notify('整包恢复完成，已生成新版本')
         }}
       />
@@ -4801,17 +4631,7 @@ export default function App() {
 
       <AboutDialog
         open={aboutOpen}
-        signedIn={account.status === 'signed-in'}
         onClose={() => setAboutOpen(false)}
-      />
-
-      <AccountDialog
-        open={accountOpen}
-        account={account}
-        guestProjectCount={guestProjectCount}
-        onClose={() => setAccountOpen(false)}
-        onImportGuestProjects={() => void importGuestProjects()}
-        onSynced={refreshLibraryFromStorage}
       />
 
       {imageExportRequest && (

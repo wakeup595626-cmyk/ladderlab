@@ -9,32 +9,13 @@ const SESSION_STORAGE_KEY = 'ladderlab.project.v1.tab.v2'
 const LEGACY_SAVED_AT_KEY = 'ladderlab.project.v1.savedAt'
 const RECOVERY_STORAGE_KEY_PREFIX = 'ladderlab.project.v1.recovery.'
 
-/**
- * 草稿按账号分区：未登录时后缀为空，键名与旧版本完全一致，老用户的草稿
- * 不会凭空消失；登录后追加 `@<scope>`，同一台电脑换账号登录时各自只读到
- * 自己的草稿、镜像与恢复副本。
- */
-let draftScope = ''
-
-export function setProgramDraftScope(scope: string | null | undefined): void {
-  draftScope = scope ? `@${scope.trim().replace(/[^\w-]+/g, '-').slice(0, 40)}` : ''
-}
-
-export function getProgramDraftScope(): string {
-  return draftScope
-}
-
-function scopedKey(base: string): string {
-  return draftScope ? `${base}${draftScope}` : base
-}
-
 /** 供多标签页同步监听使用，避免在 App 里重复硬编码键名。 */
 export function getProgramStorageKey(): string {
-  return scopedKey(MIRROR_STORAGE_KEY)
+  return MIRROR_STORAGE_KEY
 }
 
 export function getRecoveryStorageKeyPrefix(): string {
-  return scopedKey(RECOVERY_STORAGE_KEY_PREFIX)
+  return RECOVERY_STORAGE_KEY_PREFIX
 }
 const MAX_RECOVERY_BACKUPS = 3
 const DRAFT_SCHEMA = 2
@@ -285,16 +266,15 @@ function draftEnvelope(program: Program, scope: ProgramDraftScope | undefined, s
 /** 崩溃兜底优先取本标签页草稿，其次才取上次会话镜像。 */
 export function readRawSavedProgram(): string | null {
   try {
-    const tabDraft = window.sessionStorage.getItem(scopedKey(SESSION_STORAGE_KEY))
+    const tabDraft = window.sessionStorage.getItem(SESSION_STORAGE_KEY)
     if (tabDraft) return tabDraft
   } catch {
     // 继续尝试本机镜像。
   }
   try {
-    const mirror = window.localStorage.getItem(scopedKey(MIRROR_STORAGE_KEY))
+    const mirror = window.localStorage.getItem(MIRROR_STORAGE_KEY)
     if (mirror) return mirror
-    // 旧版单个键属于未登录草稿，登录账号不能把它当成自己的内容。
-    return draftScope ? null : window.localStorage.getItem(LEGACY_STORAGE_KEY)
+    return window.localStorage.getItem(LEGACY_STORAGE_KEY)
   } catch {
     return null
   }
@@ -316,8 +296,8 @@ function getLegacySavedAt(): number | null {
 export function getLastSavedAt(): number | null {
   try {
     const candidates = [
-      window.sessionStorage.getItem(scopedKey(SESSION_STORAGE_KEY)),
-      window.localStorage.getItem(scopedKey(MIRROR_STORAGE_KEY)),
+      window.sessionStorage.getItem(SESSION_STORAGE_KEY),
+      window.localStorage.getItem(MIRROR_STORAGE_KEY),
     ]
     for (const raw of candidates) {
       if (!raw) continue
@@ -334,7 +314,7 @@ export function getLastSavedAt(): number | null {
   } catch {
     // 继续尝试旧版时间戳。
   }
-  return draftScope ? null : getLegacySavedAt()
+  return getLegacySavedAt()
 }
 
 function recoveryKey(): string {
@@ -421,8 +401,7 @@ export function listRecoveryBackups(): RecoveryBackup[] {
 }
 
 /**
- * 删除一份恢复副本。只允许删除当前账号作用域下的键，避免别的账号
- * 或无关的 localStorage 数据被误删。
+ * 删除一份恢复副本。只允许删除本机恢复副本键，避免无关的 localStorage 数据被误删。
  */
 export function deleteRecoveryBackup(key: string): boolean {
   if (!key.startsWith(getRecoveryStorageKeyPrefix())) return false
@@ -434,7 +413,7 @@ export function deleteRecoveryBackup(key: string): boolean {
   }
 }
 
-/** 清空当前账号的恢复副本，返回真正删掉的数量。 */
+/** 清空本机恢复副本，返回真正删掉的数量。 */
 export function clearRecoveryBackups(): number {
   const prefix = getRecoveryStorageKeyPrefix()
   const keys: string[] = []
@@ -497,12 +476,12 @@ export function loadSavedProgram(): LoadSavedProgramResult {
     {
       source: 'tab',
       label: '本标签页草稿',
-      draft: readDraftSafely(() => window.sessionStorage, scopedKey(SESSION_STORAGE_KEY)),
+      draft: readDraftSafely(() => window.sessionStorage, SESSION_STORAGE_KEY),
     },
     {
       source: 'mirror',
       label: '本机镜像草稿',
-      draft: readDraftSafely(() => window.localStorage, scopedKey(MIRROR_STORAGE_KEY)),
+      draft: readDraftSafely(() => window.localStorage, MIRROR_STORAGE_KEY),
     },
   ]
   const tabDraft = candidates[0].draft
@@ -533,10 +512,6 @@ export function loadSavedProgram(): LoadSavedProgramResult {
       copies,
     }
   }
-
-  // 旧版整份工程键只在未登录作用域里兼容；登录账号必须从空白开始，
-  // 否则会把游客的工程当成自己的第一份草稿。
-  if (draftScope) return { status: 'none' }
 
   let legacyText: string | null
   try {
@@ -604,14 +579,14 @@ export function saveProgram(program: Program, scope?: ProgramDraftScope): SavePr
   // sessionStorage 只属于当前标签页，保证两个标签页编辑不同项目时不会互相覆盖。
   let tabSaved = false
   try {
-    window.sessionStorage.setItem(scopedKey(SESSION_STORAGE_KEY), raw)
+    window.sessionStorage.setItem(SESSION_STORAGE_KEY, raw)
     tabSaved = true
   } catch {
     // 某些隐私模式禁用 sessionStorage，继续尝试本机镜像。
   }
 
   try {
-    window.localStorage.setItem(scopedKey(MIRROR_STORAGE_KEY), raw)
+    window.localStorage.setItem(MIRROR_STORAGE_KEY, raw)
   } catch (error) {
     return {
       ok: false,

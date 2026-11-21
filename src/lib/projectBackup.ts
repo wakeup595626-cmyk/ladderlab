@@ -348,7 +348,7 @@ function importedName(desired: string, projects: SavedProject[], exceptId: strin
 export interface LibraryMergeOptions {
   /**
    * 整包恢复写盘时的版本起点。传入后每个恢复的工程都会拿到严格更新的 savedAt，
-   * 这样“用旧备份恢复”会被当成一次新的保存，而不是被云同步当成过期版本丢弃。
+   * 这样“用旧备份恢复”会被当成一次新的保存，而不是被项目库当成过期版本。
    */
   versionBase?: number
 }

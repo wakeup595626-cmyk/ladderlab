@@ -180,7 +180,7 @@ for (const file of walkFiles(distDir)) {
 if (leaked.length > 0) {
   const where = [...new Set(leaked.map((item) => `${item.file} (${item.kind})`))].join(', ')
   throw new Error(
-    `finalize-build: 构建产物里发现高权限密钥：${where}。请立刻到 Supabase 轮换该密钥，并把 VITE_SUPABASE_ANON_KEY 改成 publishable / anon public key 后重新构建。`,
+    `finalize-build: 构建产物里发现高权限密钥：${where}。请立即撤销并轮换该密钥，确保前端只使用可公开的客户端凭据后重新构建。`,
   )
 }
 

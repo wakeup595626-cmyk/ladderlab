@@ -26,63 +26,6 @@ export const PROJECT_LIBRARY_QUARANTINE_PREFIX = 'ladderlab.library.v2.quarantin
 const LEGACY_LIBRARY_SCHEMA = 1
 const LIBRARY_LOCK_NAME = 'ladderlab.library.v2'
 
-/**
- * 本机项目库可以按账号分区：未登录时用空作用域（保持所有历史键名不变），
- * 登录后每个账号一个作用域，键名形如 `...project.@u-1a2b3c4d.<id>`。
- * 同一台电脑换账号登录时，各自只看到自己的项目，不会互相串数据。
- */
-const SCOPE_MARK = '@'
-let libraryScope = ''
-
-function normalizeScope(scope: string): string {
-  return scope.trim().replace(/[^\w-]+/g, '-').slice(0, 40)
-}
-
-export function setProjectLibraryScope(scope: string): void {
-  libraryScope = normalizeScope(scope)
-}
-
-export function getProjectLibraryScope(): string {
-  return libraryScope
-}
-
-/** 临时切到另一个作用域执行只读任务，结束后一定切回来。 */
-export function readProjectLibraryInScope<T>(scope: string, task: () => T): T {
-  const previous = libraryScope
-  libraryScope = normalizeScope(scope)
-  try {
-    return task()
-  } finally {
-    libraryScope = previous
-  }
-}
-
-function scopedPrefix(base: string): string {
-  return libraryScope ? `${base}${SCOPE_MARK}${libraryScope}.` : base
-}
-
-function activeProjectPrefix(): string {
-  return scopedPrefix(PROJECT_LIBRARY_PROJECT_PREFIX)
-}
-
-function activeTombstonePrefix(): string {
-  return scopedPrefix(PROJECT_LIBRARY_TOMBSTONE_PREFIX)
-}
-
-/** 活动项目 ID 也按账号分区；游客沿用旧键名，登录后各自独立。 */
-function activeProjectStorageKey(): string {
-  return libraryScope ? `${ACTIVE_PROJECT_STORAGE_KEY}@${libraryScope}` : ACTIVE_PROJECT_STORAGE_KEY
-}
-
-/** 把键拆成「作用域 + 记录 ID」，其他账号作用域的记录一律不参与当前视图。 */
-function belongsToActiveScope(key: string, base: string): boolean {
-  if (!key.startsWith(base)) return false
-  const rest = key.slice(base.length)
-  if (!rest.startsWith(SCOPE_MARK)) return libraryScope === ''
-  if (!libraryScope) return false
-  return rest.startsWith(`${SCOPE_MARK}${libraryScope}.`)
-}
-
 export interface SavedProject {
   id: string
   name: string
@@ -222,11 +165,24 @@ function makeRevision(savedAt: number): string {
 }
 
 function projectKey(id: string): string {
-  return `${activeProjectPrefix()}${id}`
+  return `${PROJECT_LIBRARY_PROJECT_PREFIX}${id}`
 }
 
 function tombstoneKey(id: string): string {
-  return `${activeTombstonePrefix()}${id}`
+  return `${PROJECT_LIBRARY_TOMBSTONE_PREFIX}${id}`
+}
+
+/**
+ * 旧版账号分区留下的键，形如 `...project.@u-1a2b3c4d.<id>`。这些键现在只作为
+ * 迁移的原样回滚源保留，运行期一律不把它们当成游客项目读取，否则会被误判成损坏记录。
+ */
+export function isLegacyAccountStorageKey(key: string | null): boolean {
+  if (key === null) return false
+  const bases = [
+    PROJECT_LIBRARY_PROJECT_PREFIX,
+    PROJECT_LIBRARY_TOMBSTONE_PREFIX,
+  ]
+  return bases.some((base) => key.startsWith(base) && key.slice(base.length).startsWith('@'))
 }
 
 export function isProjectLibraryStorageKey(key: string | null): boolean {
@@ -257,23 +213,27 @@ function parseProgramRecord(id: string, value: unknown): Program {
 }
 
 function decodeProjectRecord(raw: string, key: string): SavedProject {
+  return decodeProjectRecordWithOptionalKey(raw, key)
+}
+
+function decodeProjectRecordWithOptionalKey(raw: string, key: string | null): SavedProject {
   let value: unknown
   try {
     value = JSON.parse(raw)
   } catch {
-    throw new LibraryCorruptionError(`项目记录不是有效的 JSON（${key}）`, raw)
+    throw new LibraryCorruptionError(`项目记录不是有效的 JSON（${key ?? '旧账号记录'}）`, raw)
   }
   if (!value || typeof value !== 'object') {
-    throw new LibraryCorruptionError(`项目记录结构不完整（${key}）`, raw)
+    throw new LibraryCorruptionError(`项目记录结构不完整（${key ?? '旧账号记录'}）`, raw)
   }
   const record = value as Partial<StoredProjectRecord>
   if (record.schema !== PROJECT_LIBRARY_SCHEMA) {
-    throw new LibraryCorruptionError(`项目记录版本无法识别（${key}）`, raw)
+    throw new LibraryCorruptionError(`项目记录版本无法识别（${key ?? '旧账号记录'}）`, raw)
   }
   if (typeof record.id !== 'string' || !record.id.trim()) {
-    throw new LibraryCorruptionError(`项目记录缺少标识（${key}）`, raw)
+    throw new LibraryCorruptionError(`项目记录缺少标识（${key ?? '旧账号记录'}）`, raw)
   }
-  if (key !== projectKey(record.id)) {
+  if (key !== null && key !== projectKey(record.id)) {
     throw new LibraryCorruptionError(`项目记录标识与存储键不一致（${key}）`, raw)
   }
   if (!Number.isFinite(record.createdAt) || !Number.isFinite(record.savedAt)) {
@@ -287,6 +247,35 @@ function decodeProjectRecord(raw: string, key: string): SavedProject {
     savedAt: record.savedAt as number,
     program,
   }
+}
+
+/**
+ * 旧账号分区迁移专用：键名带着 `@u-…` 中缀，不能按游客键名校验，
+ * 但正文结构必须和游客项目完全一致。读不出来时返回 null，由迁移方原样保留。
+ */
+export function decodeLegacyAccountProjectRecord(raw: string): SavedProject | null {
+  try {
+    return decodeProjectRecordWithOptionalKey(raw, null)
+  } catch {
+    return null
+  }
+}
+
+/** 旧账号分区的删除墓碑；正文里的 id 无法解析时返回 null。 */
+export function decodeLegacyAccountTombstone(raw: string): { id: string; deletedAt: number } | null {
+  let value: unknown
+  try {
+    value = JSON.parse(raw)
+  } catch {
+    return null
+  }
+  if (!value || typeof value !== 'object') return null
+  const record = value as Partial<StoredTombstone>
+  if (record.schema !== PROJECT_LIBRARY_SCHEMA || typeof record.id !== 'string' || !record.id.trim()) {
+    return null
+  }
+  if (!Number.isFinite(record.deletedAt)) return null
+  return { id: record.id, deletedAt: record.deletedAt as number }
 }
 
 function decodeTombstone(raw: string, key: string): { id: string; deletedAt: number } {
@@ -470,8 +459,7 @@ function readV2View(keys: string[]): LibraryView {
   // 能识别项目 ID 的损坏墓碑：对应工程宁可暂时隐藏，也不能静默复活。
   const unconfirmedDeletions = new Map<string, string>()
   for (const key of keys) {
-    // 隔离区来自旧版整库，只属于未登录作用域；账号不是它的主人。
-    if (!libraryScope && key.startsWith(PROJECT_LIBRARY_QUARANTINE_PREFIX)) {
+    if (key.startsWith(PROJECT_LIBRARY_QUARANTINE_PREFIX)) {
       const raw = window.localStorage.getItem(key)
       if (raw === null) continue
       // 旧版整库里读不出来的单条工程：原文原样保留，等用户导出、修复或移除。
@@ -483,7 +471,8 @@ function readV2View(keys: string[]): LibraryView {
       ))
       continue
     }
-    if (!belongsToActiveScope(key, PROJECT_LIBRARY_TOMBSTONE_PREFIX)) continue
+    if (!key.startsWith(PROJECT_LIBRARY_TOMBSTONE_PREFIX)) continue
+    if (isLegacyAccountStorageKey(key)) continue
     const raw = window.localStorage.getItem(key)
     if (raw === null) continue
     try {
@@ -501,7 +490,8 @@ function readV2View(keys: string[]): LibraryView {
 
   const projects: SavedProject[] = []
   for (const key of keys) {
-    if (!belongsToActiveScope(key, PROJECT_LIBRARY_PROJECT_PREFIX)) continue
+    if (!key.startsWith(PROJECT_LIBRARY_PROJECT_PREFIX)) continue
+    if (isLegacyAccountStorageKey(key)) continue
     const raw = window.localStorage.getItem(key)
     if (raw === null) continue
     try {
@@ -703,14 +693,25 @@ function migrateLegacyIfNeeded(): LibraryView {
   const keys = listStorageKeys()
   if (keys.includes(PROJECT_LIBRARY_READY_KEY)) return readV2View(keys)
 
-  // 账号作用域不继承这台电脑上别人的旧版整库：只有未登录的默认作用域才迁移。
-  if (libraryScope) return readV2View(keys)
-
   const legacy = readLegacyLibrary()
   if (legacy.status !== 'ok') throw new LibraryCorruptionError(legacy.message, legacy.raw)
   quarantineLegacyBroken(legacy.broken)
   migrateLegacy(legacy.projects)
   return readV2View(listStorageKeys())
+}
+
+/**
+ * 启动时若要直接写 v2 项目键，必须先让 v2 成为权威存储；否则写入的游客项目会被
+ * 还没迁移的旧版整库视图遮住。这里不抛异常，交给启动流程如实提示。
+ */
+export function ensureGuestLibraryReady(): { ok: true } | { ok: false; message: string } {
+  try {
+    migrateLegacyIfNeeded()
+    return { ok: true }
+  } catch (error) {
+    if (error instanceof LibraryCorruptionError) return { ok: false, message: error.message }
+    return { ok: false, message: errorMessage(error) }
+  }
 }
 
 function loadLibraryForWrite(): LibraryView {
@@ -788,11 +789,6 @@ export function readProjectLibrary(): ProjectLibraryResult {
       const view = readV2View(keys)
       return { status: 'ok', projects: view.projects, broken: view.broken }
     }
-    // 账号作用域不继承游客的旧版整库，只读自己的新分区。
-    if (libraryScope) {
-      const view = readV2View(keys)
-      return { status: 'ok', projects: view.projects, broken: view.broken }
-    }
     return readLegacyLibrary()
   } catch (error) {
     if (error instanceof LibraryCorruptionError) {
@@ -810,36 +806,13 @@ export function readProjectLibrary(): ProjectLibraryResult {
   }
 }
 
-/** 云同步需要知道“本机删过什么”，这里只读当前作用域内的删除墓碑。 */
-export function readProjectTombstones(): Map<string, number> {
-  const result = new Map<string, number>()
-  try {
-    for (const key of listStorageKeys()) {
-      if (!belongsToActiveScope(key, PROJECT_LIBRARY_TOMBSTONE_PREFIX)) continue
-      const raw = window.localStorage.getItem(key)
-      if (raw === null) continue
-      try {
-        const tombstone = decodeTombstone(raw, key)
-        const previous = result.get(tombstone.id) ?? 0
-        if (tombstone.deletedAt > previous) result.set(tombstone.id, tombstone.deletedAt)
-      } catch {
-        // 损坏的墓碑已经在项目库里列为异常记录，这里不再重复处理。
-      }
-    }
-  } catch {
-    return result
-  }
-  return result
-}
-
 export function readActiveSavedProjectId(): string | null {
-  const key = activeProjectStorageKey()
+  const key = ACTIVE_PROJECT_STORAGE_KEY
   try {
     // 活动项目属于“这个标签页正在看什么”，不能跨标签页共享。旧版本把 ID
     // 放在 localStorage；首次读取时迁移到 sessionStorage 后删除旧值。
     let id = window.sessionStorage.getItem(key)
-    // 旧版共享键只属于未登录作用域；登录账号不继承游客的活动标记。
-    if (!id && !libraryScope) {
+    if (!id) {
       const legacyId = window.localStorage.getItem(ACTIVE_PROJECT_STORAGE_KEY)
       if (legacyId) {
         id = legacyId
@@ -857,12 +830,12 @@ export function readActiveSavedProjectId(): string | null {
 }
 
 export function writeActiveSavedProjectId(id: string | null): boolean {
-  const key = activeProjectStorageKey()
+  const key = ACTIVE_PROJECT_STORAGE_KEY
   try {
     if (id) window.sessionStorage.setItem(key, id)
     else window.sessionStorage.removeItem(key)
     // 清掉旧版本的活动标记，避免新标签页又把过期的共享 ID 迁回来。
-    if (!libraryScope) window.localStorage.removeItem(ACTIVE_PROJECT_STORAGE_KEY)
+    window.localStorage.removeItem(ACTIVE_PROJECT_STORAGE_KEY)
     return true
   } catch {
     return false
@@ -1021,11 +994,10 @@ export async function deleteSavedProject(
       }
 
       try {
-        const activeKey = activeProjectStorageKey()
-        if (window.sessionStorage.getItem(activeKey) === id) {
-          window.sessionStorage.removeItem(activeKey)
+        if (window.sessionStorage.getItem(ACTIVE_PROJECT_STORAGE_KEY) === id) {
+          window.sessionStorage.removeItem(ACTIVE_PROJECT_STORAGE_KEY)
         }
-        if (!libraryScope) window.localStorage.removeItem(ACTIVE_PROJECT_STORAGE_KEY)
+        window.localStorage.removeItem(ACTIVE_PROJECT_STORAGE_KEY)
       } catch {
         // 活动标识只是恢复提示；项目本体已经删除时不应误报失败。
       }
@@ -1038,97 +1010,6 @@ export async function deleteSavedProject(
     })
   } catch (error) {
     return { ok: false, message: `无法访问本机项目库锁：${errorMessage(error)}` }
-  }
-}
-
-export interface ApplySyncedProjectsResult {
-  ok: boolean
-  message?: string
-  projects: SavedProject[]
-  broken: BrokenSavedProject[]
-  /** 真正落到本机的下载条数。 */
-  downloaded: number
-  /** 因为本机版本更新而放弃落地的条数；下一轮同步会把它上传。 */
-  conflicts: number
-}
-
-export interface SyncedDeletion {
-  id: string
-  deletedAt: number
-}
-
-/**
- * 云同步把「下载到本机」和「本机确认删除」两步压成一次加锁写入：
- * 中途不会让项目列表出现“删了一半、写了一半”的中间态。
- */
-export async function applySyncedProjects(input: {
-  upserts?: SavedProject[]
-  deletes?: Array<string | SyncedDeletion>
-}): Promise<ApplySyncedProjectsResult> {
-  const upserts = input.upserts ?? []
-  const deletes = input.deletes ?? []
-  try {
-    return await withLibraryLock(() => {
-      const library = loadLibraryForWrite()
-      const current = new Map(library.projects.map((project) => [project.id, project]))
-      let downloaded = 0
-      let conflicts = 0
-      for (const entry of deletes) {
-        const deletion = typeof entry === 'string' ? { id: entry, deletedAt: Date.now() } : entry
-        if (!deletion.id || !Number.isFinite(deletion.deletedAt) || deletion.deletedAt <= 0) continue
-        const local = current.get(deletion.id)
-        // 请求期间用户又保存了这一条：不要用旧的云端删除盖掉新内容。
-        if (local && local.savedAt > deletion.deletedAt) {
-          conflicts += 1
-          continue
-        }
-        writeTombstone(deletion.id, deletion.deletedAt)
-        current.delete(deletion.id)
-      }
-      for (const project of upserts) {
-        try {
-          const local = current.get(project.id)
-          // 快照发出后本机又保存过更新的版本：保留本机内容，交给下一轮上传。
-          if (local && local.savedAt >= project.savedAt) {
-            conflicts += 1
-            continue
-          }
-          const parsed = parseProgramStructureText(JSON.stringify(project.program))
-          const existingTombstone = window.localStorage.getItem(tombstoneKey(project.id))
-          if (existingTombstone) {
-            let stale = true
-            try {
-              stale = decodeTombstone(existingTombstone, tombstoneKey(project.id)).deletedAt < project.savedAt
-            } catch {
-              stale = true
-            }
-            if (stale) window.localStorage.removeItem(tombstoneKey(project.id))
-          }
-          writeProjectRecord({
-            id: project.id,
-            name: project.name,
-            createdAt: project.createdAt,
-            savedAt: project.savedAt,
-            program: parsed.program,
-          })
-          current.set(project.id, project)
-          downloaded += 1
-        } catch {
-          // 单条云端数据坏了只跳过这一条，不能让整次同步失败。
-        }
-      }
-      const view = readV2View(listStorageKeys())
-      return { ok: true, projects: sortProjects(view.projects), broken: view.broken, downloaded, conflicts }
-    })
-  } catch (error) {
-    return {
-      ok: false,
-      message: `云同步写入本机项目库失败：${errorMessage(error)}`,
-      projects: [],
-      broken: [],
-      downloaded: 0,
-      conflicts: 0,
-    }
   }
 }
 
@@ -1222,7 +1103,7 @@ export async function importSavedProjectBackup(
       }
 
       // 恢复是一次新的保存动作：版本号必须晚于本机现有版本、备份里的版本和当前时间。
-      // 否则云同步会把它当成旧快照，刚恢复的内容可能在下一轮同步里消失。
+      // 否则它会被当成旧快照，刚恢复的内容可能在下次比较时被判为过期版本。
       const versionBase = Math.max(
         Date.now(),
         library.projects.reduce((latest, project) => Math.max(latest, project.savedAt), 0),
