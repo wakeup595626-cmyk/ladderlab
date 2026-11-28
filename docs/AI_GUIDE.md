@@ -26,6 +26,11 @@ node scripts/check-project.mjs examples/你的题目.ladderlab.json
 站内的 14 个已验证实验仍保留在「项目 → 实验库」，可直接载入、编辑、仿真，并从
 「导出」保存 PNG / SVG / 完整程序分页 PDF；它们也是 Agent 优先复用的实现来源。
 
+如果用户已经有一份 TIA Portal 梯形图，先看
+[`TIA_OPENNESS_IMPORT.md`](TIA_OPENNESS_IMPORT.md)。可以只读导入 Openness 导出的单个
+LAD 块 XML 和 PLC 标签表 XML，但 `.ap21` / `.zap21` 不能直接打开，也不能反向生成
+TIA 工程。
+
 站内模板分为三组：
 
 | 来源 | 数量 | 内容 |
@@ -317,7 +322,8 @@ node scripts/share-link.mjs examples/我的工程.ladderlab.json
 ## 这个项目不能做什么
 
 - 不生成 TIA Portal 的 `.ap21` 工程，也不生成 SCL / FBD / HMI 或可再导入的
-  SFC 源文件。
+  SFC 源文件；只读导入 Openness 导出的基础 LAD XML 是另一条独立能力，导入结果仍是
+  LadderLab 工程。
 - 能导出顺序功能图 SVG / PNG，但那只是从当前梯形图归纳出的参考图；联锁、延时和
   扫描细节仍以梯形图为准，不能当成 TIA Portal 的 SFC 工程提交。
 - 不连接真实 PLC，不能下载程序。

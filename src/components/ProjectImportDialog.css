@@ -55,6 +55,13 @@
   height: 32px;
 }
 
+.project-import-hint {
+  margin: 0;
+  color: var(--muted);
+  font-size: 11.5px;
+  line-height: 1.6;
+}
+
 .project-import-drop {
   display: flex;
   min-height: 210px;
@@ -248,6 +255,59 @@
   font: 600 19px/1.2 var(--mono);
 }
 
+.project-import-meta {
+  margin: 0;
+  color: var(--muted);
+  font-size: 11.5px;
+  line-height: 1.55;
+}
+
+.project-import-partial {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 12px;
+  border: 1px solid color-mix(in srgb, var(--negative) 30%, var(--border));
+  border-radius: var(--radius-control);
+  background: var(--negative-wash);
+  color: var(--text);
+  font-size: 11.5px;
+  line-height: 1.55;
+}
+
+.project-import-partial strong {
+  color: var(--negative);
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.project-import-partial p {
+  margin: 0;
+  color: var(--muted);
+}
+
+.project-import-partial summary {
+  width: fit-content;
+  color: var(--negative);
+  cursor: pointer;
+}
+
+.project-import-partial ul {
+  margin: 7px 0 0;
+  padding-left: 18px;
+  color: var(--muted);
+}
+
+.project-import-partial li + li {
+  margin-top: 3px;
+}
+
+.project-import-partial .project-import-actions {
+  margin-top: 6px;
+  padding-top: 12px;
+  border-top-color: color-mix(in srgb, var(--negative) 22%, var(--border));
+}
+
 .project-import-note {
   margin: 0;
   color: var(--muted);
@@ -327,6 +387,7 @@
   color: var(--negative);
   font-size: 11.5px;
   line-height: 1.55;
+  white-space: pre-line;
 }
 
 @media (max-width: 600px) {

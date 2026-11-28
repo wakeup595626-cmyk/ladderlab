@@ -10,8 +10,9 @@
 - 需要 **Node 22.12 或更高版本**，并在仓库根目录运行 `npm install`。
 - 只有网页聊天、没有仓库、Node 或文件系统的助手，只能交付 JSON，并必须标注
   **「未经仓库校验器验证」**；不要声称已经编译、仿真或完成交付自检。
-- 本仓库只处理 LadderLab 的 `.ladderlab.json`。不要生成 TIA Portal `.apXX`、SimaticML、
-  SCL、FBD、HMI 或真实 PLC 下载文件。
+- 本仓库生成 LadderLab 的 `.ladderlab.json`，也能只读导入 Openness 导出的单个 LAD 块
+  XML + PLC 标签表 XML。不要生成 TIA Portal `.apXX`、SimaticML、SCL、FBD、HMI 或真实
+  PLC 下载文件；`.ap21` / `.zap21` 不能直接导入。
 - 这是教学仿真器：它可以验证图纸结构和仿真动作，但不能替代实物联调、安全验收或
   真实 PLC 通信。
 
@@ -19,7 +20,9 @@
 
 1. [`AGENTS.md`](AGENTS.md)：交付流程、硬规则和禁止事项。
 2. [`docs/AI_GUIDE.md`](docs/AI_GUIDE.md)：工程 JSON 格式、指令字段、编译限制和常见错误。
-3. [`examples/`](examples/)：可直接导入的完整样例，优先照着已验证的骨架改。
+3. [`docs/TIA_OPENNESS_IMPORT.md`](docs/TIA_OPENNESS_IMPORT.md)：已有博图梯形图如何导出、
+   导入边界和命令行转换。
+4. [`examples/`](examples/)：可直接导入的完整样例，优先照着已验证的骨架改。
 
 ## 先复用已验证实验
 
