@@ -280,6 +280,243 @@ describe('真实 TIA Portal V21 导出金样', () => {
   })
 })
 
+/* 复杂工程不只看单段能不能转，还要看多段组合、部分失败和边界规模下的一致性。 */
+describe('复杂工程的组合与边界', () => {
+  const boolTags = (names: string[]) => tagXml(names.map((name, index) => ({
+    name,
+    address: `%M${index}.0`,
+  })))
+
+  it('300 段交替置位/复位线圈时输出种类逐段保持', () => {
+    const units = Array.from({ length: 300 }, (_, index) => {
+      const net = new NetworkBuilder()
+      return unit(net.build([contact(`In${index % 10}`)], {
+        tag: `Out${index % 10}`,
+        kind: index % 2 === 0 ? 'SCoil' : 'RCoil',
+      }))
+    })
+    const names = [
+      ...Array.from({ length: 10 }, (_, index) => `In${index}`),
+      ...Array.from({ length: 10 }, (_, index) => `Out${index}`),
+    ]
+    const result = convertChecked(blockXml(units), [boolTags(names)])
+
+    expect(result.skipped).toEqual([])
+    expect(result.program.rungs).toHaveLength(300)
+    expect(result.program.rungs[0].output).toMatchObject({ kind: 'SET', tag: 'Out0' })
+    expect(result.program.rungs[299].output).toMatchObject({ kind: 'RESET', tag: 'Out9' })
+    expect(result.program.rungs.filter((rung) => rung.output.kind === 'SET')).toHaveLength(150)
+    expect(result.program.rungs.filter((rung) => rung.output.kind === 'RESET')).toHaveLength(150)
+  })
+
+  it('200 段中间夹一个定时器段时，部分导入保留 199 段且跳过编号准确', () => {
+    const units = Array.from({ length: 200 }, (_, index) => {
+      const net = new NetworkBuilder()
+      const body = net.build([contact(`In${index % 8}`)], { tag: `Out${index % 8}` })
+      return unit(
+        index === 137 ? body.replace('Name="Contact"', 'Name="TON"') : body,
+        { title: `第 ${index + 1} 段` },
+      )
+    })
+    const names = [
+      ...Array.from({ length: 8 }, (_, index) => `In${index}`),
+      ...Array.from({ length: 8 }, (_, index) => `Out${index}`),
+    ]
+    const result = convertChecked(blockXml(units), [boolTags(names)], true)
+
+    expect(result.totalNetworks).toBe(200)
+    expect(result.program.rungs).toHaveLength(199)
+    expect(result.skipped).toHaveLength(1)
+    expect(result.skipped[0].number).toBe(138)
+    expect(result.skipped[0].reason).toContain('定时器')
+    expect(result.program.rungs[136].label).toBe('第 137 段')
+    expect(result.program.rungs[137].label).toBe('第 139 段')
+  })
+
+  it('500 个变量的标签表全部保留，200 段引用不产生占位变量', () => {
+    const names = Array.from({ length: 500 }, (_, index) => `M${index}`)
+    const units = Array.from({ length: 200 }, (_, index) => {
+      const net = new NetworkBuilder()
+      return unit(net.build([contact(names[index])], { tag: names[index + 250] }))
+    })
+    const result = convertChecked(blockXml(units), [boolTags(names)])
+
+    expect(result.program.tags).toHaveLength(500)
+    expect(result.program.tags.every((tag) => tag.address !== '')).toBe(true)
+    expect(result.warnings).toEqual([])
+    expect(result.program.rungs[199].output.tag).toBe('M449')
+  })
+
+  it('标签表恰好 1000 个变量可以通过，1001 个被拒绝', () => {
+    const names = Array.from({ length: 1000 }, (_, index) => `M${index}`)
+    const net = new NetworkBuilder()
+    const ok = convertChecked(blockXml([unit(net.build([contact('M0')], { tag: 'M999' }))]), [boolTags(names)])
+    expect(ok.program.tags).toHaveLength(1000)
+
+    const over = names.concat('M1000')
+    const error = expectTiaError(
+      () => convert(blockXml([unit(new NetworkBuilder().build([contact('M0')], { tag: 'M999' }))]), [boolTags(over)]),
+      'invalid-document',
+    )
+    expect(error.message).toContain('1000')
+  })
+
+  it('三层并联、每层三条支路时层级与分支数都不丢', () => {
+    const net = new NetworkBuilder()
+    const inner = parallel([contact('C')], [contact('D')], [contact('E')])
+    const middle = parallel([contact('B')], [contact('B2'), inner])
+    const outer = parallel([contact('A')], [contact('B1'), middle], [contact('F', true)])
+    const node = convertChecked(
+      blockXml([unit(net.build([outer], { tag: 'Y' }))]),
+      [boolTags(['A', 'B', 'B1', 'B2', 'C', 'D', 'E', 'F', 'Y'])],
+    ).program.rungs[0].nodes[0]
+
+    if (node.type !== 'parallel') throw new Error('应为并联')
+    expect(node.branches).toHaveLength(3)
+    const second = node.branches[1][1]
+    if (second.type !== 'parallel') throw new Error('第二层应为并联')
+    expect(second.branches).toHaveLength(2)
+    const third = second.branches[1][1]
+    if (third.type !== 'parallel') throw new Error('第三层应为并联')
+    expect(third.branches.map((branch) => branch[0].type === 'contact' && branch[0].tag)).toEqual(['C', 'D', 'E'])
+    expect(node.branches[2][0]).toMatchObject({ type: 'contact', kind: 'NC', tag: 'F' })
+  })
+
+  it('32 层并联嵌套能转换并通过 LadderLab 自身的结构校验', () => {
+    let chain: ChainItem[] = [contact('In0')]
+    for (let depth = 1; depth <= 32; depth += 1) {
+      chain = [contact(`In${depth}`), parallel(chain, [contact(`In${depth + 1}`, true)])]
+    }
+    const names = Array.from({ length: 34 }, (_, index) => `In${index}`).concat('Out0')
+    const result = convertChecked(
+      blockXml([unit(new NetworkBuilder().build(chain, { tag: 'Out0' }))]),
+      [boolTags(names)],
+    )
+
+    expect(result.skipped).toEqual([])
+    let node: unknown = result.program.rungs[0].nodes[1]
+    let layers = 0
+    while (node && (node as { type?: string }).type === 'parallel') {
+      layers += 1
+      const firstBranch = (node as { branches: ChainItem[][] }).branches[0]
+      node = firstBranch.find((item) => item.type === 'parallel') ?? firstBranch[0]
+    }
+    expect(layers).toBe(32)
+    // 生成结果必须能重新被 LadderLab 打开，否则等于导出了一份打不开的工程。
+    const reloaded = parseProgramText(JSON.stringify(result.program))
+    expect(reloaded.rungs).toHaveLength(2)
+    expect(reloaded.rungs[0].output.tag).toBe('Out0')
+  })
+
+  it('并联夹在长串联中间时前后触点顺序完整', () => {
+    const net = new NetworkBuilder()
+    const chain: ChainItem[] = [
+      contact('A'), contact('B'), contact('C'),
+      parallel([contact('D', true)], [contact('E'), contact('F')]),
+      contact('G'), contact('H'),
+    ]
+    const nodes = convertChecked(
+      blockXml([unit(net.build(chain, { tag: 'Y' }))]),
+      [boolTags(['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'Y'])],
+    ).program.rungs[0].nodes
+
+    expect(nodes.map((node) => node.type === 'contact' ? node.tag : 'OR')).toEqual([
+      'A', 'B', 'C', 'OR', 'G', 'H',
+    ])
+    expect(nodes[3]).toMatchObject({ type: 'parallel' })
+  })
+
+  it('并联内常开与常闭混用时真值表自检通过', () => {
+    const net = new NetworkBuilder()
+    const xml = blockXml([unit(net.build([
+      contact('A'),
+      parallel([contact('B', true), contact('C')], [contact('D', true)]),
+    ], { tag: 'Y' }))])
+    const result = convertChecked(xml, [boolTags(['A', 'B', 'C', 'D', 'Y'])])
+
+    expect(result.skipped).toEqual([])
+    expect(result.warnings.some((warning) => warning.includes('真值表不一致'))).toBe(false)
+  })
+
+  it('同一变量在 100 段中反复使用，变量表仍只有两条', () => {
+    const units = Array.from({ length: 100 }, (_, index) => {
+      const net = new NetworkBuilder()
+      return unit(net.build([contact('A')], { tag: 'Y' }), { title: `段 ${index + 1}` })
+    })
+    const result = convertChecked(blockXml(units), [boolTags(['A', 'Y'])])
+    expect(result.program.tags.map((tag) => tag.name)).toEqual(['A', 'Y'])
+    expect(result.program.rungs).toHaveLength(100)
+  })
+
+  it('局部变量 #Temp 出现在多个段时只建一个占位变量', () => {
+    const first = new NetworkBuilder()
+    const second = new NetworkBuilder()
+    const result = convertChecked(blockXml([
+      unit(first.build([contact('A')], { tag: '#Temp' })),
+      unit(second.build([contact('B')], { tag: '#Temp' })),
+    ]), [boolTags(['A', 'B'])])
+
+    const placeholders = result.program.tags.filter((tag) => tag.name === '#Temp')
+    expect(placeholders).toHaveLength(1)
+    expect(placeholders[0].address).toBe('')
+    expect(result.warnings.filter((warning) => warning.includes('#Temp'))).toHaveLength(2)
+  })
+
+  it('中文变量名与中文注释完整保留并可用于触点', () => {
+    const net = new NetworkBuilder()
+    const result = convertChecked(
+      blockXml([unit(net.build([contact('启动按钮'), contact('停止按钮', true)], { tag: '电机' }))]),
+      [tagXml([
+        { name: '启动按钮', address: '%I0.0', comment: '绿色按钮' },
+        { name: '停止按钮', address: '%I0.1', comment: '红色按钮' },
+        { name: '电机', address: '%Q0.0', comment: '主电机接触器' },
+      ])],
+    )
+    expect(result.program.rungs[0].nodes.map((node) => node.type === 'contact' && [node.tag, node.kind]))
+      .toEqual([['启动按钮', 'NO'], ['停止按钮', 'NC']])
+    expect(result.program.tags.map((tag) => tag.comment)).toEqual(['绿色按钮', '红色按钮', '主电机接触器'])
+  })
+
+  it('同一输入连续转换两次生成完全相同的工程', () => {
+    const net = new NetworkBuilder()
+    const xml = blockXml([
+      unit(net.build([contact('A'), parallel([contact('B')], [contact('C', true)])], { tag: 'Y' }), { title: '自锁' }),
+      unit(new NetworkBuilder().build([contact('Y')], { tag: 'Z' })),
+    ])
+    const tagTables = [boolTags(['A', 'B', 'C', 'Y', 'Z'])]
+    expect(JSON.stringify(convertChecked(xml, tagTables))).toBe(JSON.stringify(convertChecked(xml, tagTables)))
+  })
+
+  it('50 段、每段 20 个串联触点（共 1000 个节点）全部还原', () => {
+    const names = Array.from({ length: 20 }, (_, index) => `In${index}`)
+    const units = Array.from({ length: 50 }, (_, index) => {
+      const net = new NetworkBuilder()
+      return unit(net.build(names.map((name) => contact(name)), { tag: `Out${index % 5}` }))
+    })
+    const tagNames = names.concat(Array.from({ length: 5 }, (_, index) => `Out${index}`))
+    const startedAt = performance.now()
+    const result = convertChecked(blockXml(units), [boolTags(tagNames)])
+    const elapsed = performance.now() - startedAt
+
+    expect(result.program.rungs).toHaveLength(50)
+    expect(result.program.rungs.every((rung) => rung.nodes.length === 20)).toBe(true)
+    expect(result.program.rungs[49].nodes.map((node) => node.type === 'contact' && node.tag)).toEqual(names)
+    expect(elapsed).toBeLessThan(8000)
+  })
+
+  it('单段 1000 个触点仍在元件上限内并保持顺序', () => {
+    const names = Array.from({ length: 1000 }, (_, index) => `N${index}`)
+    const net = new NetworkBuilder()
+    const result = convertChecked(
+      blockXml([unit(net.build(names.map((name) => contact(name)), { tag: 'N0' }))]),
+      [tagXml(names.map((name, index) => ({ name, address: `%M${index}.0` })))],
+    )
+    expect(result.program.rungs[0].nodes).toHaveLength(1000)
+    expect(result.program.rungs[0].nodes[999]).toMatchObject({ type: 'contact', tag: 'N999' })
+    expect(result.program.tags).toHaveLength(1000)
+  })
+})
+
 describe('基本位逻辑', () => {
   const withTags = (xml: string, extra: Array<{ name: string; type?: string }> = []) => (
     convert(xml, [tagXml([
@@ -879,5 +1116,71 @@ describe('标签表边界', () => {
   it('地址两端空白被裁掉', () => {
     const parsed = parseTiaTagTables([tagXml([{ name: 'A', address: '  %M1.0  ' }])])
     expect(parsed.tags[0].address).toBe('%M1.0')
+  })
+})
+
+/* 真实项目动辄几十上百段，这里用合成块把规模钉住：段序、并联结构、耗时。 */
+describe('中大型工程的规模与嵌套', () => {
+  const inputs = Array.from({ length: 12 }, (_, index) => `In${index}`)
+  const outputs = Array.from({ length: 10 }, (_, index) => `Out${index}`)
+  const tags = tagXml([
+    ...inputs.map((name, index) => ({ name, address: `%I${index}.0` })),
+    ...outputs.map((name, index) => ({ name, address: `%Q${index}.0` })),
+  ])
+
+  it('200 段带并联分支的块按顺序全部还原', () => {
+    const units = Array.from({ length: 200 }, (_, index) => {
+      const net = new NetworkBuilder()
+      const first = inputs[index % inputs.length]
+      const second = inputs[(index + 3) % inputs.length]
+      const third = inputs[(index + 7) % inputs.length]
+      return unit(net.build(
+        [contact(first), parallel([contact(second)], [contact(third, true), contact(first)])],
+        { tag: outputs[index % outputs.length] },
+      ), { title: `第 ${index + 1} 段` })
+    })
+
+    const startedAt = performance.now()
+    const result = convertChecked(blockXml(units), [tags])
+    const elapsed = performance.now() - startedAt
+
+    expect(result.totalNetworks).toBe(200)
+    expect(result.skipped).toEqual([])
+    expect(result.program.rungs).toHaveLength(200)
+    expect(result.program.rungs[0].output.tag).toBe('Out0')
+    expect(result.program.rungs[199].output.tag).toBe('Out9')
+    expect(result.program.rungs[0].label).toBe('第 1 段')
+    expect(result.program.rungs[199].label).toBe('第 200 段')
+    const middle = result.program.rungs[100]
+    expect(middle.nodes[0]).toMatchObject({ type: 'contact', tag: 'In4' })
+    expect(middle.nodes[1]).toMatchObject({ type: 'parallel' })
+    // 本地跑远低于 1 秒；留足慢机器的余量，只拦数量级退化。
+    expect(elapsed).toBeLessThan(8000)
+  })
+
+  it('八层并联嵌套按由外到内的顺序保留', () => {
+    let chain: ChainItem[] = [contact('In0')]
+    for (let depth = 1; depth <= 8; depth += 1) {
+      chain = [contact(`In${depth}`), parallel(chain, [contact(`In${depth + 1}`, true)])]
+    }
+    const net = new NetworkBuilder()
+    const result = convertChecked(blockXml([unit(net.build(chain, { tag: 'Out0' }))]), [tags])
+
+    expect(result.skipped).toEqual([])
+    let node: unknown = result.program.rungs[0].nodes[1]
+    let layers = 0
+    while (node && (node as { type?: string }).type === 'parallel') {
+      const branch = node as { branches: ChainItem[][] }
+      layers += 1
+      expect(branch.branches).toHaveLength(2)
+      // 第二条支路永远是那个取反触点，第一条才继续往里套。
+      expect(branch.branches[1][0]).toMatchObject({ type: 'contact', kind: 'NC' })
+      const firstBranch = branch.branches[0]
+      // 最内层的第一条支路就是终止触点，没有更深的并联可下钻。
+      node = firstBranch.find((item) => item.type === 'parallel') ?? firstBranch[0]
+    }
+    expect(layers).toBe(8)
+    expect(node).toMatchObject({ type: 'contact', tag: 'In0' })
+    expect(result.program.rungs[0].output.tag).toBe('Out0')
   })
 })
