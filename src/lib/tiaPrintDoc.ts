@@ -138,11 +138,16 @@ function trailingNamePart(raw: string): string {
 /**
  * 一页里出现的程序段号；博图打印会在每段前写「程序段 N」「网络 N」或「Network N」。
  * 中文博图的打印稿用的是「网络」，早期版本和英文版用「程序段」「Network」。
+ *
+ * 博图把中文逐字放进文字层，PDF.js 取出来是「网\n络\n1：」，所以关键字内部
+ * 也要允许空白；否则真实打印稿会被误判成「没有程序段号」。
  */
+const NETWORK_TERM_SOURCE = '(?:程\\s*序\\s*段\\s*号|程\\s*序\\s*段|网\\s*络|Network|Netzwerk)'
+
 export function detectNetworkNumbers(text: string): number[] {
   if (!text) return []
   const found = new Set<number>()
-  const pattern = /(?:程序段号|程序段|网络|Network|Netzwerk)\s*(\d{1,4})/gi
+  const pattern = new RegExp(`${NETWORK_TERM_SOURCE}\\s*(\\d{1,4})`, 'gi')
   let match: RegExpExecArray | null
   while ((match = pattern.exec(text)) !== null) {
     const value = Number(match[1])
@@ -154,9 +159,9 @@ export function detectNetworkNumbers(text: string): number[] {
 /** 认出这份打印稿用的是哪种叫法；没有程序段号时返回 null。 */
 export function detectNetworkTerm(text: string): TiaPrintNetworkTerm | null {
   if (!text) return null
-  const match = text.match(/(程序段号|程序段|网络|Network|Netzwerk)\s*\d{1,4}/i)
+  const match = text.match(new RegExp(`(${NETWORK_TERM_SOURCE})\\s*\\d{1,4}`, 'i'))
   if (!match) return null
-  const word = match[1]
+  const word = match[1].replace(/\s+/g, '')
   if (/^netzwerk$/i.test(word)) return 'Netzwerk'
   if (/^network$/i.test(word)) return 'Network'
   if (word === '网络') return '网络'

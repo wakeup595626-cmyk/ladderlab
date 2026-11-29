@@ -73,6 +73,14 @@ describe('博图打印稿：程序段号', () => {
     expect(detectNetworkNumbers('MotorCtrlB [FC2]\n网络 3 :\n网络 4 :')).toEqual([3, 4])
   })
 
+  it('博图把中文逐字拆进文字层时也能认', () => {
+    const page = 'MotorCtrlB [FC2]\n网\n络\n1：\n%I0.1\n%I0.0\n网\n络\n2：\n%Q0.0'
+    expect(detectNetworkNumbers(page)).toEqual([1, 2])
+    expect(detectNetworkTerm(page)).toBe('网络')
+    expect(detectNetworkNumbers('程\n序\n段\n3')).toEqual([3])
+    expect(detectNetworkTerm('程\n序\n段\n3')).toBe('程序段')
+  })
+
   it('去重并排序', () => {
     expect(detectNetworkNumbers('程序段 5 程序段 3 程序段 5')).toEqual([3, 5])
   })
