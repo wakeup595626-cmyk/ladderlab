@@ -56,6 +56,24 @@ async function expectInsideViewport(
   expect(box!.y + box!.height).toBeLessThanOrEqual(viewport.height + 0.5)
 }
 
+async function expectCentered(
+  locator: Locator,
+  viewport: { width: number; height: number },
+): Promise<void> {
+  // The dialog settles from a short translate/scale entrance. Measure only
+  // after that motion has finished so a busy CI runner cannot catch it mid-frame.
+  await expect
+    .poll(async () => {
+      const box = await locator.boundingBox()
+      if (!box) return Number.POSITIVE_INFINITY
+      return Math.max(
+        Math.abs(box.x + box.width / 2 - viewport.width / 2),
+        Math.abs(box.y + box.height / 2 - viewport.height / 2),
+      )
+    })
+    .toBeLessThanOrEqual(1)
+}
+
 async function expectTouchTarget(locator: Locator): Promise<number> {
   await locator.scrollIntoViewIfNeeded()
   await expect
@@ -83,10 +101,7 @@ for (const viewport of VIEWPORTS) {
       await expect(dialog.getByText('粘贴课设要求，复制完整提示词给电脑上的 Agent。')).toBeVisible()
       await expect(dialog.locator('.course-design-examples')).toHaveCount(0)
 
-      const dialogBox = await dialog.boundingBox()
-      expect(dialogBox).not.toBeNull()
-      expect(Math.abs(dialogBox!.x + dialogBox!.width / 2 - viewport.width / 2)).toBeLessThanOrEqual(1)
-      expect(Math.abs(dialogBox!.y + dialogBox!.height / 2 - viewport.height / 2)).toBeLessThanOrEqual(1)
+      await expectCentered(dialog, viewport)
 
       const requirement = dialog.getByRole('textbox', {
         name: '课设要求',
