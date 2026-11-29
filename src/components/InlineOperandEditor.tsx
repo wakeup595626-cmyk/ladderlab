@@ -31,7 +31,7 @@ import {
 } from '../lib/quickEditorPlacement'
 import type { QuickEditorBox, QuickEditorPoint } from '../lib/quickEditorPlacement'
 import { FIELD_LIMITS } from '../lib/limits'
-import { CloseIcon, GripIcon } from './Icons'
+import { CloseIcon, GripIcon, TrashIcon } from './Icons'
 import './InlineOperandEditor.css'
 
 export interface InlineOperandEditorHandle {
@@ -51,6 +51,8 @@ export interface InlineOperandEditorProps {
   onNotify: (message: string) => void
   onClose: () => void
   onMoreDetails: () => void
+  /** 选中触点时直接删除，不必再移动到程序段右上角。 */
+  onDelete?: () => void
 }
 
 const CONTACT_NAMES: Record<ContactKind, string> = {
@@ -189,6 +191,7 @@ const InlineOperandEditor = forwardRef<InlineOperandEditorHandle, InlineOperandE
     onNotify,
     onClose,
     onMoreDetails,
+    onDelete,
   }, ref) {
     const target: OperandEditTarget | null = inlineEditTarget(program, selection)
     const rung = program.rungs.find((item) => item.id === selection.rungId) ?? null
@@ -718,6 +721,16 @@ const InlineOperandEditor = forwardRef<InlineOperandEditorHandle, InlineOperandE
         )}
 
         <footer className="inline-operand-foot">
+          {onDelete && (
+            <button
+              type="button"
+              className="inline-operand-remove"
+              onClick={onDelete}
+            >
+              <TrashIcon size={13} />
+              删除元件
+            </button>
+          )}
           <button
             type="button"
             className="inline-operand-more"

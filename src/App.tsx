@@ -3637,6 +3637,8 @@ export default function App() {
   }
 
   const quickSelection = quickEdit?.selection ?? null
+  /** 只有点中具体元件（不是输出或线路）时才允许从气泡里直接删除。 */
+  const quickDeletePath = quickSelection?.path ?? null
   const quickEditValid = Boolean(
     quickSelection && inlineEditTarget(program, quickSelection),
   )
@@ -4237,6 +4239,9 @@ export default function App() {
                 onNotice={notify}
                 onPasteAt={(slot) => pasteAt(slot)}
                 clipboardCount={clipboard?.kind === 'nodes' ? clipboard.nodes.length : 0}
+                favoriteIds={favoriteInstructions}
+                onToggleFavorite={toggleInstructionFavorite}
+                onChangeOutput={changeOutput}
                 onExtendSelect={extendSelection}
               />
 
@@ -4280,6 +4285,11 @@ export default function App() {
               quickEditReturnFocusRef.current = quickEdit.selection
               setQuickEdit(null)
             }}
+            onDelete={
+              quickSelection && quickDeletePath && quickDeletePath.length > 0
+                ? () => removeNode(quickSelection.rungId, quickDeletePath)
+                : undefined
+            }
             onMoreDetails={() => {
               // 切换到完整参数面板时收起气泡，避免两套编辑器同时挂在屏幕上。
               setQuickEdit(null)

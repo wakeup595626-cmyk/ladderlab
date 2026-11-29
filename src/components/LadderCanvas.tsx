@@ -17,7 +17,9 @@ import type {
   LadderNode,
   NetworkElement,
   OutputElement,
+  OutputKind,
   Program,
+  ProfileId,
   Runtime,
   Selection,
   TagDef,
@@ -41,8 +43,21 @@ import {
 import {
   GripIcon,
   MoreIcon,
+  StarFilledIcon,
+  StarIcon,
   TrashIcon,
 } from './Icons'
+import {
+  INSTRUCTIONS,
+  isInstructionAllowed,
+  type InstructionEntry,
+  type InstructionFamily,
+} from './instructionCatalog'
+import {
+  MAX_FAVORITE_INSTRUCTIONS,
+  favoriteInstructionEntry,
+  favoriteInstructionId,
+} from '../lib/instructionFavorites'
 import './LadderCanvas.css'
 
 export interface LadderCanvasProps {
@@ -88,6 +103,11 @@ export interface LadderCanvasProps {
   /** 插入点菜单：把剪贴板里的元件按顺序粘到这里。 */
   onPasteAt?: (slot: SlotRef) => void
   clipboardCount?: number
+  /** 插入点菜单顶部的收藏指令，顺序即显示顺序；缺省时不显示收藏区。 */
+  favoriteIds?: readonly string[]
+  onToggleFavorite?: (family: InstructionFamily, kind: ContactKind | OutputKind) => void
+  /** 插入点菜单里选择输出类指令：替换该程序段末尾的输出。 */
+  onChangeOutput?: (kind: OutputKind, rungId?: string) => void
   /** Ctrl/Shift 点击元件时扩展选择。 */
   onExtendSelect?: (rungId: string, path: number[], mode: 'toggle' | 'range') => void
   /** 删除当前选中的元件；删除整个程序段仍走 onDeleteRung。 */
@@ -297,16 +317,6 @@ const CONTACT_LABELS: Record<ContactNode['kind'], string> = {
   CMP: '比较触点',
 }
 
-/* 程序段工具栏的插入菜单：顺序与博途的位逻辑工具栏一致，
-   先常开/常闭，再沿检测，最后是比较。 */
-const CONTACT_CHOICES: { kind: ContactKind; label: string; symbol: string }[] = [
-  { kind: 'NO', label: '常开触点', symbol: '−| |−' },
-  { kind: 'NC', label: '常闭触点', symbol: '−|/|−' },
-  { kind: 'P', label: '上升沿触点', symbol: '−|P|−' },
-  { kind: 'N', label: '下降沿触点', symbol: '−|N|−' },
-  { kind: 'CMP', label: '比较触点', symbol: '−[≥]−' },
-]
-
 /** 按画布路径取节点：路径是 [链下标, 并联支路下标, 链下标, …]。 */
 function nodeAtPath(chain: LadderNode[], path: number[] | null): LadderNode | null {
   if (!path || path.length === 0) return null
@@ -386,8 +396,11 @@ function measureChain(
   memo: LayoutMemo = new Map(),
 ): Size {
   if (chain.length === 0) {
+    // 空链只画一个插入槽和 slotW 长的导线。以前这里返回 92/150px 的
+    // emptyChainW，删掉最后一个触点后槽后面会留下一段没有线条的空白，
+    // 主线看起来像断开了。
     return {
-      width: m.emptyChainW,
+      width: m.slotW,
       height: m.emptyChainH,
       lineY: m.emptyChainLineY,
     }
@@ -2411,21 +2424,20 @@ function RungSection({
         </div>
         <div className="ll-rung-header-right">
           <div className="ll-rung-tools" role="toolbar" aria-label={segmentLabel + ' 编辑工具'}>
-            <button
-              type="button"
-              className="ll-tool ll-tool-remove"
-              data-no-rung-drag
-              disabled={!selectedNode || !onDeleteNode}
-              title={selectedNode ? '删除选中的元件（Delete）' : '先在图纸上点选一个元件'}
-              aria-label={selectedNode ? '删除选中的' + selectedLabel : '删除元件（先选中一个元件）'}
-              onClick={() => {
-                if (!selectedNode || !localSelection) return
-                onDeleteNode?.(rung.id, localSelection)
-              }}
-            >
-              <TrashIcon size={15} />
-              <span className="ll-tool-label">删除元件</span>
-            </button>
+            {selectedNode && localSelection && onDeleteNode && (
+              <button
+                type="button"
+                className="ll-tool ll-tool-remove"
+                data-no-rung-drag
+                data-selected-delete="true"
+                title={'删除选中的元件（Delete）'}
+                aria-label={'删除选中的' + selectedLabel}
+                onClick={() => onDeleteNode(rung.id, localSelection)}
+              >
+                <TrashIcon size={15} />
+                <span className="ll-tool-label">删除元件</span>
+              </button>
+            )}
           </div>
           {!placeholder && (
             <span
@@ -2889,13 +2901,29 @@ const VIRTUAL_RUNG_ESTIMATE_PX = 176
 
 interface SlotMenuProps {
   request: SlotMenuRequest
+  profile: ProfileId
   clipboardCount: number
   initialKind?: ContactKind | null
+  /** 收藏指令 id（`family:kind`）；为空时退回内置触点列表。 */
+  favoriteIds?: readonly string[]
   onClose: (restoreFocus?: boolean) => void
   onPick: (kind: ContactKind) => void
+  onToggleFavorite?: (family: InstructionFamily, kind: ContactKind | OutputKind) => void
+  onChangeOutput?: (kind: OutputKind, rungId?: string) => void
   onBranch: () => void
   onPaste: () => void
+  onNotice?: (message: string) => void
 }
+
+/** 全部指令按这一顺序分组，和博途指令树的阅读顺序一致。 */
+const INSTRUCTION_GROUP_ORDER: InstructionEntry['group'][] = [
+  '位逻辑',
+  '线圈',
+  '定时器',
+  '计数器',
+  '数据处理',
+  '教学扩展',
+]
 
 /**
  * 点插入位上的 + 后出现的菜单。用 portal 挂到 body，避免被 SVG 的裁切和
@@ -2903,15 +2931,35 @@ interface SlotMenuProps {
  */
 function SlotMenu({
   request,
+  profile,
   clipboardCount,
   initialKind,
+  favoriteIds = [],
   onClose,
   onPick,
+  onToggleFavorite,
+  onChangeOutput,
   onBranch,
   onPaste,
+  onNotice,
 }: SlotMenuProps) {
   const menuRef = useRef<HTMLDivElement>(null)
   const [placement, setPlacement] = useState<{ left: number; top: number } | null>(null)
+  /** false = 收藏视图（默认），true = 全部指令视图。 */
+  const [showAll, setShowAll] = useState(false)
+  const viewRef = useRef(showAll)
+  const favorites = favoriteIds
+    .map((id) => favoriteInstructionEntry(id))
+    .filter((entry): entry is InstructionEntry => entry !== undefined)
+    .filter((entry) => isInstructionAllowed(profile, entry))
+  const allowedEntries = INSTRUCTIONS.filter((entry) => isInstructionAllowed(profile, entry))
+  const instructionGroups = INSTRUCTION_GROUP_ORDER
+    .map((group) => ({
+      group,
+      entries: allowedEntries.filter((entry) => entry.group === group),
+    }))
+    .filter((section) => section.entries.length > 0)
+
   const atBranchEnd = request.chainLength > 0
     && request.chain.length > 0
     && request.index === request.chainLength
@@ -2924,6 +2972,68 @@ function SlotMenu({
       : request.index >= request.chainLength
         ? '插到线路末尾'
         : `插到第 ${request.index} 个元件之后`
+
+  const pickEntry = (entry: InstructionEntry) => {
+    if (entry.family === 'contact') {
+      onPick(entry.kind as ContactKind)
+      return
+    }
+    onClose(false)
+    if (!onChangeOutput) {
+      onNotice?.('当前版本没有接入输出指令替换')
+      return
+    }
+    onChangeOutput(entry.kind as OutputKind, request.rungId)
+  }
+
+  const toggleFavorite = (entry: InstructionEntry) => {
+    if (!onToggleFavorite) return
+    const id = favoriteInstructionId(entry.family, entry.kind)
+    if (!favoriteIds.includes(id) && favoriteIds.length >= MAX_FAVORITE_INSTRUCTIONS) {
+      onNotice?.(`收藏已满（最多 ${MAX_FAVORITE_INSTRUCTIONS} 条），先在收藏区取消一条`)
+      return
+    }
+    onToggleFavorite(entry.family, entry.kind)
+  }
+
+  const renderEntry = (entry: InstructionEntry) => {
+    const id = favoriteInstructionId(entry.family, entry.kind)
+    const favorited = favoriteIds.includes(id)
+    const output = entry.family === 'output'
+    return (
+      <div className="ll-slot-menu-row" key={id}>
+        <button
+          type="button"
+          role="menuitem"
+          className="ll-slot-menu-item"
+          data-kind={entry.kind}
+          data-family={entry.family}
+          title={output
+            ? `${entry.detail} 选择后会替换本段现有输出。`
+            : entry.detail}
+          onClick={() => pickEntry(entry)}
+        >
+          <span className="ll-slot-menu-symbol" aria-hidden="true">{entry.symbol}</span>
+          <span className="ll-slot-menu-label">{entry.label}</span>
+          <span className="ll-slot-menu-note" aria-hidden="true">{entry.hint}</span>
+          {output && <span className="ll-slot-menu-tag">输出</span>}
+        </button>
+        {onToggleFavorite && (
+          <button
+            type="button"
+            role="menuitemcheckbox"
+            aria-checked={favorited}
+            className={favorited ? 'll-slot-menu-star is-on' : 'll-slot-menu-star'}
+            title={favorited ? `取消收藏「${entry.label}」` : `收藏「${entry.label}」到 + 菜单`}
+            aria-label={favorited ? `取消收藏：${entry.label}` : `收藏：${entry.label}`}
+            onClick={() => toggleFavorite(entry)}
+          >
+            {favorited ? <StarFilledIcon size={14} /> : <StarIcon size={14} />}
+          </button>
+        )}
+      </div>
+    )
+  }
 
   /**
    * 按触发点当前的位置重新摆放菜单，返回这次用到的矩形。
@@ -2971,6 +3081,23 @@ function SlotMenu({
     return () => window.clearTimeout(timer)
   }, [initialKind, measureAndPlace])
 
+  /**
+   * 在「收藏」和「全部指令」之间切换时菜单高度会变：
+   * 先按新高度重新定位，再把焦点送到新视图的第一项，
+   * 否则从键盘打开「全部指令」后焦点会丢在已经卸载的按钮上。
+   */
+  useLayoutEffect(() => {
+    if (viewRef.current === showAll) return
+    viewRef.current = showAll
+    measureAndPlace()
+    const timer = window.setTimeout(() => {
+      menuRef.current
+        ?.querySelector<HTMLButtonElement>('.ll-slot-menu-item:not(:disabled)')
+        ?.focus()
+    }, 0)
+    return () => window.clearTimeout(timer)
+  }, [showAll, measureAndPlace])
+
   useEffect(() => {
     const onPointerDown = (event: PointerEvent) => {
       const menu = menuRef.current
@@ -2992,7 +3119,9 @@ function SlotMenu({
       }
       if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return
       const items = Array.from(
-        menu.querySelectorAll<HTMLButtonElement>('.ll-slot-menu-item:not(:disabled)'),
+        menu.querySelectorAll<HTMLButtonElement>(
+          '.ll-slot-menu-item:not(:disabled), .ll-slot-menu-star:not(:disabled)',
+        ),
       )
       if (items.length === 0) return
       event.preventDefault()
@@ -3051,55 +3180,94 @@ function SlotMenu({
         visibility: placement ? 'visible' : 'hidden',
       }}
     >
-      <div className="ll-slot-menu-title" role="presentation">
-        {request.segment} · {request.scope}
-      </div>
-      <div className="ll-slot-menu-hint" role="presentation">
-        {positionHint}
-      </div>
-      {CONTACT_CHOICES.map((choice) => (
-        <button
-          key={choice.kind}
-          type="button"
-          role="menuitem"
-          className="ll-slot-menu-item"
-          data-kind={choice.kind}
-          onClick={() => onPick(choice.kind)}
-        >
-          <span className="ll-slot-menu-symbol" aria-hidden="true">{choice.symbol}</span>
-          <span>{choice.label}</span>
-        </button>
-      ))}
-      <div className="ll-slot-menu-sep" role="separator" />
-      <button
-        type="button"
-        role="menuitem"
-        className="ll-slot-menu-item"
-        disabled={!canBranch}
-        title={canBranch
-          ? atBranchEnd
-            ? '在这条支路旁加入一条同级并联支路，新支路会直接回到同一汇合点'
-            : '在这里向下打开一条并联分支，画完点右侧「合并分支」'
-          : request.chainLength === 0
-            ? '空支路请先插入一个元件'
-            : '主线路末尾没有可回接的位置'}
-        onClick={onBranch}
-      >
-        <span className="ll-slot-menu-symbol" aria-hidden="true">−┬−</span>
-        <span>加入并联分支</span>
-      </button>
-      {clipboardCount > 0 && (
-        <button type="button" role="menuitem" className="ll-slot-menu-item" onClick={onPaste}>
-          <span className="ll-slot-menu-symbol" aria-hidden="true">Ctrl+V</span>
-          <span>粘贴 {clipboardCount} 个元件</span>
-        </button>
-      )}
-      {!canBranch && (
-        <p className="ll-slot-menu-hint" role="presentation">
-          {request.chainLength === 0
-            ? '空支路请先插入元件，再创建分支。'
-            : '主线路末尾没有可回接的位置，请在元件之间打开分支。'}
-        </p>
+      {showAll ? (
+        <>
+          <div className="ll-slot-menu-head" role="presentation">
+            <button
+              type="button"
+              className="ll-slot-menu-back"
+              onClick={() => setShowAll(false)}
+            >
+              <span aria-hidden="true">←</span>
+              收藏
+            </button>
+            <span className="ll-slot-menu-title">全部指令</span>
+          </div>
+          <div className="ll-slot-menu-hint" role="presentation">
+            点右侧 ☆ 收藏到 + 菜单，最多 {MAX_FAVORITE_INSTRUCTIONS} 条；输出类会替换本段输出。
+          </div>
+          <div data-view="all">
+            {instructionGroups.map((section) => (
+              <div key={section.group} role="group" aria-label={section.group}>
+                <div className="ll-slot-menu-section" role="presentation">{section.group}</div>
+                {section.entries.map(renderEntry)}
+              </div>
+            ))}
+          </div>
+        </>
+      ) : (
+        <>
+          <div className="ll-slot-menu-title" role="presentation">
+            {request.segment} · {request.scope}
+          </div>
+          <div className="ll-slot-menu-hint" role="presentation">
+            {positionHint}
+          </div>
+          <div className="ll-slot-menu-section" role="presentation">
+            <span>收藏指令</span>
+            <span>{favorites.length}/{MAX_FAVORITE_INSTRUCTIONS}</span>
+          </div>
+          {favorites.length > 0 ? (
+            favorites.map(renderEntry)
+          ) : (
+            <p className="ll-slot-menu-empty" role="presentation">
+              还没有收藏。打开下面的「全部指令」，点右侧 ☆ 就能收进来。
+            </p>
+          )}
+          <div className="ll-slot-menu-sep" role="separator" />
+          <button
+            type="button"
+            role="menuitem"
+            className="ll-slot-menu-item"
+            disabled={!canBranch}
+            title={canBranch
+              ? atBranchEnd
+                ? '在这条支路旁加入一条同级并联支路，新支路会直接回到同一汇合点'
+                : '在这里向下打开一条并联分支，画完点右侧「合并分支」'
+              : request.chainLength === 0
+                ? '空支路请先插入一个元件'
+                : '主线路末尾没有可回接的位置'}
+            onClick={onBranch}
+          >
+            <span className="ll-slot-menu-symbol" aria-hidden="true">−┬−</span>
+            <span>加入并联分支</span>
+          </button>
+          {clipboardCount > 0 && (
+            <button type="button" role="menuitem" className="ll-slot-menu-item" onClick={onPaste}>
+              <span className="ll-slot-menu-symbol" aria-hidden="true">Ctrl+V</span>
+              <span>粘贴 {clipboardCount} 个元件</span>
+            </button>
+          )}
+          {!canBranch && (
+            <p className="ll-slot-menu-hint" role="presentation">
+              {request.chainLength === 0
+                ? '空支路请先插入元件，再创建分支。'
+                : '主线路末尾没有可回接的位置，请在元件之间打开分支。'}
+            </p>
+          )}
+          <div className="ll-slot-menu-sep" role="separator" />
+          <button
+            type="button"
+            role="menuitem"
+            className="ll-slot-menu-item ll-slot-menu-all"
+            onClick={() => setShowAll(true)}
+          >
+            <span className="ll-slot-menu-symbol" aria-hidden="true">＋</span>
+            <span className="ll-slot-menu-label">全部指令</span>
+            <span className="ll-slot-menu-note" aria-hidden="true">触点 · 线圈 · 定时器…</span>
+            <span className="ll-slot-menu-chevron" aria-hidden="true">›</span>
+          </button>
+        </>
       )}
     </div>,
     document.body,
@@ -3130,6 +3298,9 @@ export default function LadderCanvas({
   onMergeBranchAt,
   onPasteAt,
   clipboardCount = 0,
+  favoriteIds = [],
+  onToggleFavorite,
+  onChangeOutput,
   onExtendSelect,
   onDeleteNode,
   onNotice,
@@ -3761,12 +3932,17 @@ export default function LadderCanvas({
       {slotMenu && (
         <SlotMenu
           request={slotMenu}
+          profile={program.profile}
           clipboardCount={clipboardCount}
           initialKind={lastKind}
+          favoriteIds={favoriteIds}
           onClose={closeSlotMenu}
           onPick={pickFromMenu}
+          onToggleFavorite={onToggleFavorite}
+          onChangeOutput={onChangeOutput}
           onBranch={branchFromMenu}
           onPaste={pasteFromMenu}
+          onNotice={onNotice}
         />
       )}
     </>

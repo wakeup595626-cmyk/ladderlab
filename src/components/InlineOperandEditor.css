@@ -199,8 +199,33 @@
   display: flex;
   align-items: center;
   justify-content: flex-end;
+  gap: 8px;
   padding-top: 7px;
   border-top: 1px solid var(--rule);
+}
+
+.inline-operand-remove {
+  display: inline-flex;
+  min-height: 28px;
+  align-items: center;
+  gap: 5px;
+  /* 删除是气泡内的次要动作，但必须一眼找到：靠左放，和「更多参数」分开。 */
+  margin-right: auto;
+  padding: 0 9px;
+  border: 1px solid color-mix(in srgb, var(--negative) 42%, var(--border));
+  border-radius: 6px;
+  background: var(--negative-wash);
+  color: var(--negative);
+  font-size: 10.5px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: border-color 140ms ease, background-color 140ms ease;
+}
+
+.inline-operand-remove:hover {
+  border-color: var(--negative);
+  background: color-mix(in srgb, var(--negative) 16%, var(--surface));
 }
 
 .inline-operand-more {

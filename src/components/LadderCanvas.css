@@ -286,17 +286,18 @@
 }
 
 .ll-tool-remove {
-  color: var(--muted);
-}
-
-.ll-tool-remove:not(:disabled) {
-  border-color: var(--border);
+  /* 只在选中元件时出现，就必须一眼能看见：浅红底 + 红色描边，
+     不再用和普通工具相同的灰色低对比外观。 */
+  border-color: color-mix(in srgb, var(--negative) 42%, var(--border));
+  background: var(--negative-wash);
   color: var(--negative);
+  font-weight: 600;
 }
 
 .ll-tool-remove:hover:not(:disabled) {
   border-color: var(--negative);
-  background: var(--negative-wash);
+  background: color-mix(in srgb, var(--negative) 16%, var(--surface));
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--negative) 14%, transparent);
 }
 
 .ll-tool:disabled {
@@ -1050,8 +1051,10 @@
 .ll-slot-menu {
   position: fixed;
   z-index: 90;
-  width: 232px;
-  max-height: min(420px, calc(100vh - 16px));
+  /* 收藏区 + 分支/粘贴 + 「全部指令」入口需要比原来的五个触点宽一点，
+     但仍限制在视口内，390px 窄屏也不会溢出。 */
+  width: min(304px, calc(100vw - 16px));
+  max-height: min(480px, calc(100vh - 16px));
   overflow-y: auto;
   padding: 5px;
   border: 1px solid var(--border);
@@ -1070,6 +1073,71 @@
   text-transform: uppercase;
 }
 
+.ll-slot-menu-head {
+  display: flex;
+  min-height: 32px;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 4px;
+}
+
+.ll-slot-menu-head .ll-slot-menu-title {
+  padding: 0;
+}
+
+.ll-slot-menu-back {
+  display: inline-flex;
+  min-height: 28px;
+  align-items: center;
+  gap: 4px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+  font: 500 11px/1 var(--sans);
+  cursor: pointer;
+}
+
+.ll-slot-menu-back:hover,
+.ll-slot-menu-back:focus-visible {
+  background: var(--active);
+  color: var(--text);
+  outline: none;
+}
+
+.ll-slot-menu-section {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 8px 3px;
+  color: var(--faint);
+  font: 600 9.5px/1.4 var(--mono);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.ll-slot-menu-empty {
+  margin: 0;
+  padding: 5px 8px 9px;
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.55;
+}
+
+.ll-slot-menu-row {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.ll-slot-menu-row .ll-slot-menu-item {
+  width: auto;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
 .ll-slot-menu-item {
   display: flex;
   width: 100%;
@@ -1085,6 +1153,72 @@
   font-size: 13px;
   text-align: left;
   cursor: pointer;
+}
+
+.ll-slot-menu-label {
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
+
+.ll-slot-menu-note {
+  min-width: 0;
+  flex: 1 1 auto;
+  overflow: hidden;
+  color: var(--faint);
+  font-size: 10.5px;
+  text-align: right;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ll-slot-menu-tag {
+  flex: 0 0 auto;
+  padding: 0 5px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  color: var(--faint);
+  font: 500 9px/1.6 var(--mono);
+}
+
+.ll-slot-menu-chevron {
+  flex: 0 0 auto;
+  color: var(--faint);
+  font-size: 15px;
+  line-height: 1;
+}
+
+.ll-slot-menu-star {
+  display: grid;
+  width: 28px;
+  height: 28px;
+  flex: 0 0 auto;
+  place-items: center;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--faint);
+  opacity: 0.5;
+  cursor: pointer;
+}
+
+.ll-slot-menu-row:hover .ll-slot-menu-star,
+.ll-slot-menu-star:focus-visible,
+.ll-slot-menu-star.is-on {
+  opacity: 1;
+}
+
+.ll-slot-menu-star.is-on {
+  color: var(--accent);
+}
+
+.ll-slot-menu-star:hover {
+  background: var(--active);
+  color: var(--accent);
+}
+
+.ll-slot-menu-star:focus-visible {
+  outline: 1px solid var(--accent);
+  outline-offset: -1px;
 }
 
 .ll-slot-menu-item:hover,
@@ -1282,6 +1416,17 @@
     min-height: 44px;
   }
 
+  .ll-slot-menu-star {
+    width: 44px;
+    height: 44px;
+    /* 触屏没有悬停预览，星标入口必须一直清楚可见。 */
+    opacity: 1;
+  }
+
+  .ll-slot-menu-back {
+    min-height: 44px;
+  }
+
   /* 触屏没有 hover，插入点必须自己露出来，否则用户根本不知道 + 在哪。
      视觉上保持 16px 的小圆点，命中区仍是 44×44；相邻点只在视觉空隙里
      轻微重叠，点圆点本身不会误触到隔壁。 */
@@ -1309,7 +1454,7 @@
 
 @media (max-width: 420px) {
   .ll-slot-menu {
-    width: min(232px, calc(100vw - 16px));
+    width: min(288px, calc(100vw - 16px));
   }
 }
 
