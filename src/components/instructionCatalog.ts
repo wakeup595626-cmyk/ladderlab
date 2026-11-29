@@ -42,6 +42,28 @@ export const OUTPUT_INSTRUCTIONS: InstructionEntry[] = [
 
 export const INSTRUCTIONS = [...CONTACT_INSTRUCTIONS, ...OUTPUT_INSTRUCTIONS]
 
+/** 收藏条和插入菜单共用同一套两字叫法，完整名称只留给提示与读屏。 */
+const SHORT_LABELS: Record<string, string> = {
+  'contact:NO': '常开',
+  'contact:NC': '常闭',
+  'contact:P': '上升沿',
+  'contact:N': '下降沿',
+  'contact:CMP': '比较',
+  'output:COIL': '线圈',
+  'output:SET': '置位',
+  'output:RESET': '复位',
+  'output:TON': '定时器',
+  'output:TOF': '断开延时',
+  'output:TONR': '累计定时',
+  'output:CTU': '计数器',
+  'output:MOVE': '传送',
+  'output:ADD': '加法',
+  'output:SUB': '减法',
+  'output:SHL': '左移',
+  'output:ROL': '循环左移',
+  'output:PATTERN': '灯字序列',
+}
+
 export function isInstructionAllowed(profile: ProfileId, entry: InstructionEntry): boolean {
   return entry.family === 'contact'
     ? supportsContact(profile, entry.kind as ContactKind)
@@ -50,4 +72,11 @@ export function isInstructionAllowed(profile: ProfileId, entry: InstructionEntry
 
 export function instructionLabel(family: InstructionFamily, kind: ContactKind | OutputKind): string {
   return INSTRUCTIONS.find((entry) => entry.family === family && entry.kind === kind)?.label ?? String(kind)
+}
+
+export function instructionShortLabel(
+  family: InstructionFamily,
+  kind: ContactKind | OutputKind,
+): string {
+  return SHORT_LABELS[`${family}:${kind}`] ?? instructionLabel(family, kind)
 }

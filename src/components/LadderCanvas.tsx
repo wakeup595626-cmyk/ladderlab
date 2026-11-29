@@ -41,14 +41,17 @@ import {
   type RungLayoutSnapshot,
 } from '../lib/virtualRungLayout'
 import {
+  BranchIcon,
   GripIcon,
   MoreIcon,
+  PlusIcon,
   StarFilledIcon,
   StarIcon,
   TrashIcon,
 } from './Icons'
 import {
   INSTRUCTIONS,
+  instructionShortLabel,
   isInstructionAllowed,
   type InstructionEntry,
   type InstructionFamily,
@@ -2965,13 +2968,6 @@ function SlotMenu({
     && request.index === request.chainLength
   const canBranch = request.chainLength > 0
     && (request.index < request.chainLength || request.chain.length > 0)
-  const positionHint = atBranchEnd
-    ? '在并联组末尾追加一条支路'
-    : request.index === 0
-      ? '插到线路最前面'
-      : request.index >= request.chainLength
-        ? '插到线路末尾'
-        : `插到第 ${request.index} 个元件之后`
 
   const pickEntry = (entry: InstructionEntry) => {
     if (entry.family === 'contact') {
@@ -3008,15 +3004,16 @@ function SlotMenu({
           className="ll-slot-menu-item"
           data-kind={entry.kind}
           data-family={entry.family}
+          aria-label={entry.label}
           title={output
             ? `${entry.detail} 选择后会替换本段现有输出。`
             : entry.detail}
           onClick={() => pickEntry(entry)}
         >
           <span className="ll-slot-menu-symbol" aria-hidden="true">{entry.symbol}</span>
-          <span className="ll-slot-menu-label">{entry.label}</span>
-          <span className="ll-slot-menu-note" aria-hidden="true">{entry.hint}</span>
-          {output && <span className="ll-slot-menu-tag">输出</span>}
+          <span className="ll-slot-menu-label">
+            {instructionShortLabel(entry.family, entry.kind)}
+          </span>
         </button>
         {onToggleFavorite && (
           <button
@@ -3186,6 +3183,7 @@ function SlotMenu({
             <button
               type="button"
               className="ll-slot-menu-back"
+              aria-label="返回收藏指令"
               onClick={() => setShowAll(false)}
             >
               <span aria-hidden="true">←</span>
@@ -3193,78 +3191,72 @@ function SlotMenu({
             </button>
             <span className="ll-slot-menu-title">全部指令</span>
           </div>
-          <div className="ll-slot-menu-hint" role="presentation">
-            点右侧 ☆ 收藏到 + 菜单，最多 {MAX_FAVORITE_INSTRUCTIONS} 条；输出类会替换本段输出。
-          </div>
           <div data-view="all">
             {instructionGroups.map((section) => (
               <div key={section.group} role="group" aria-label={section.group}>
                 <div className="ll-slot-menu-section" role="presentation">{section.group}</div>
-                {section.entries.map(renderEntry)}
+                <div className="ll-slot-menu-grid">
+                  {section.entries.map(renderEntry)}
+                </div>
               </div>
             ))}
           </div>
         </>
       ) : (
         <>
-          <div className="ll-slot-menu-title" role="presentation">
-            {request.segment} · {request.scope}
-          </div>
-          <div className="ll-slot-menu-hint" role="presentation">
-            {positionHint}
-          </div>
-          <div className="ll-slot-menu-section" role="presentation">
-            <span>收藏指令</span>
-            <span>{favorites.length}/{MAX_FAVORITE_INSTRUCTIONS}</span>
+          <div className="ll-slot-menu-head" role="presentation">
+            <span className="ll-slot-menu-title">收藏指令</span>
           </div>
           {favorites.length > 0 ? (
-            favorites.map(renderEntry)
+            <div className="ll-slot-menu-grid" data-view="favorites">
+              {favorites.map(renderEntry)}
+            </div>
           ) : (
             <p className="ll-slot-menu-empty" role="presentation">
-              还没有收藏。打开下面的「全部指令」，点右侧 ☆ 就能收进来。
+              还没有收藏
             </p>
           )}
-          <div className="ll-slot-menu-sep" role="separator" />
-          <button
-            type="button"
-            role="menuitem"
-            className="ll-slot-menu-item"
-            disabled={!canBranch}
-            title={canBranch
-              ? atBranchEnd
-                ? '在这条支路旁加入一条同级并联支路，新支路会直接回到同一汇合点'
-                : '在这里向下打开一条并联分支，画完点右侧「合并分支」'
-              : request.chainLength === 0
-                ? '空支路请先插入一个元件'
-                : '主线路末尾没有可回接的位置'}
-            onClick={onBranch}
-          >
-            <span className="ll-slot-menu-symbol" aria-hidden="true">−┬−</span>
-            <span>加入并联分支</span>
-          </button>
-          {clipboardCount > 0 && (
-            <button type="button" role="menuitem" className="ll-slot-menu-item" onClick={onPaste}>
-              <span className="ll-slot-menu-symbol" aria-hidden="true">Ctrl+V</span>
-              <span>粘贴 {clipboardCount} 个元件</span>
+          <div className="ll-slot-menu-actions" role="group" aria-label="插入操作">
+            <button
+              type="button"
+              role="menuitem"
+              className="ll-slot-menu-action"
+              disabled={!canBranch}
+              aria-label="加入并联分支"
+              title={canBranch
+                ? atBranchEnd
+                  ? '在这条支路旁加入一条同级并联支路，新支路会直接回到同一汇合点'
+                  : '在这里向下打开一条并联分支，画完点右侧「合并分支」'
+                : request.chainLength === 0
+                  ? '空支路请先插入一个元件'
+                  : '主线路末尾没有可回接的位置'}
+              onClick={onBranch}
+            >
+              <BranchIcon size={14} />
+              <span>分支</span>
             </button>
-          )}
-          {!canBranch && (
-            <p className="ll-slot-menu-hint" role="presentation">
-              {request.chainLength === 0
-                ? '空支路请先插入元件，再创建分支。'
-                : '主线路末尾没有可回接的位置，请在元件之间打开分支。'}
-            </p>
-          )}
-          <div className="ll-slot-menu-sep" role="separator" />
+            {clipboardCount > 0 && (
+              <button
+                type="button"
+                role="menuitem"
+                className="ll-slot-menu-action"
+                aria-label={`粘贴 ${clipboardCount} 个元件`}
+                onClick={onPaste}
+              >
+                <span className="ll-slot-menu-action-key" aria-hidden="true">V</span>
+                <span>粘贴 {clipboardCount}</span>
+              </button>
+            )}
+          </div>
           <button
             type="button"
             role="menuitem"
             className="ll-slot-menu-item ll-slot-menu-all"
+            aria-label="全部指令"
             onClick={() => setShowAll(true)}
           >
-            <span className="ll-slot-menu-symbol" aria-hidden="true">＋</span>
+            <PlusIcon size={14} />
             <span className="ll-slot-menu-label">全部指令</span>
-            <span className="ll-slot-menu-note" aria-hidden="true">触点 · 线圈 · 定时器…</span>
             <span className="ll-slot-menu-chevron" aria-hidden="true">›</span>
           </button>
         </>

@@ -26,6 +26,7 @@ import {
 } from './Icons'
 import InsertTargetControl from './InsertTargetControl'
 import {
+  instructionShortLabel,
   isInstructionAllowed,
   type InstructionFamily,
 } from './instructionCatalog'
@@ -51,28 +52,6 @@ interface InstructionBarProps {
   /** 收藏条最右侧的工作区动作，例如打开变量表。放在工具组外边，
    *  这样点击它仍会结束收藏条的连续插入状态。 */
   inspectorAction?: ReactNode
-}
-
-/** 指令条空间紧张，沿用原来的两个汉字叫法；目录里的全名留给抽屉和提示。 */
-const SHORT_LABELS: Record<string, string> = {
-  'contact:NO': '常开',
-  'contact:NC': '常闭',
-  'contact:P': '上升沿',
-  'contact:N': '下降沿',
-  'contact:CMP': '比较',
-  'output:COIL': '线圈',
-  'output:SET': '置位',
-  'output:RESET': '复位',
-  'output:TON': '定时器',
-  'output:TOF': '断开延时',
-  'output:TONR': '累计定时',
-  'output:CTU': '计数器',
-  'output:MOVE': '传送',
-  'output:ADD': '加法',
-  'output:SUB': '减法',
-  'output:SHL': '左移',
-  'output:ROL': '循环左移',
-  'output:PATTERN': '灯字序列',
 }
 
 export default function InstructionBar({
@@ -284,7 +263,7 @@ export default function InstructionBar({
 
           {favorites.map((entry) => {
             const id = favoriteInstructionId(entry.family, entry.kind)
-            const shortLabel = SHORT_LABELS[id] ?? entry.label
+            const shortLabel = instructionShortLabel(entry.family, entry.kind)
             const allowed = isInstructionAllowed(profile, entry)
             const placement = entry.family === 'output'
               ? (insertTarget

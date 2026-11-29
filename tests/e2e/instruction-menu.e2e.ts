@@ -155,6 +155,19 @@ test('+ 菜单可打开全部指令，星标收藏后出现在收藏区并切换
 
   const menu = slotMenu(page)
   await expect(menu.getByText('收藏指令', { exact: true })).toBeVisible()
+  const favorites = menu.locator('[data-view="favorites"]')
+  const noContact = favorites.getByRole('menuitem', { name: '常开触点' })
+  await expect(noContact).toBeVisible()
+  await expect(noContact.getByText('常开', { exact: true })).toBeVisible()
+  await expect(noContact).toHaveAttribute('title', /变量为 TRUE 时接通/)
+  // 菜单只承担快速选择：解释留在 title 里，不把每一行堆成说明卡。
+  await expect(menu.getByText('TRUE 时接通', { exact: true })).toHaveCount(0)
+  await expect(menu.getByText('输出', { exact: true })).toHaveCount(0)
+  const menuBox = await menu.boundingBox()
+  expect(menuBox).not.toBeNull()
+  expect(menuBox!.width).toBeLessThanOrEqual(321)
+  expect(menuBox!.height).toBeLessThanOrEqual(320)
+
   const allEntry = menu.getByRole('menuitem', { name: '全部指令' })
   await expect(allEntry).toBeVisible()
   await allEntry.click()
