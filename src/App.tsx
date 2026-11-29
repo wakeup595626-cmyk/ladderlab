@@ -47,6 +47,7 @@ import {
 import ProjectDrawer from './components/ProjectDrawer'
 import RungNavigator from './components/RungNavigator'
 import ProjectImportDialog from './components/ProjectImportDialog'
+import TiaPrintViewer from './components/TiaPrintViewer'
 import CourseDesignDialog from './components/CourseDesignDialog'
 import NewProjectDialog from './components/NewProjectDialog'
 import SaveProjectDialog from './components/SaveProjectDialog'
@@ -779,6 +780,8 @@ export default function App() {
   const [aboutOpen, setAboutOpen] = useState(false)
   const [courseDesignOpen, setCourseDesignOpen] = useState(false)
   const [importOpen, setImportOpen] = useState(false)
+  /** 博图打印稿：只用来查看和导出图片，不替换当前工程。 */
+  const [printFile, setPrintFile] = useState<File | null>(null)
   const [backupOpen, setBackupOpen] = useState(false)
   const [imageExportRequest, setImageExportRequest] = useState<{
     id: number
@@ -4557,6 +4560,16 @@ export default function App() {
         open={importOpen}
         onClose={() => setImportOpen(false)}
         onImport={applyImportedProject}
+        onOpenPrint={(file) => {
+          setImportOpen(false)
+          setPrintFile(file)
+        }}
+      />
+
+      <TiaPrintViewer
+        open={printFile !== null}
+        file={printFile}
+        onClose={() => setPrintFile(null)}
       />
 
       <CourseDesignDialog

@@ -24,12 +24,13 @@ async function chooseFile(page: Parameters<typeof openHome>[0], name: string, bu
   return dialog
 }
 
-test('直接选择 .ap21 工程包时给出 Openness 导出指引', async ({ page }) => {
+test('直接选择 .ap21 工程包时同时给出打印 PDF 和 Openness 两条路线', async ({ page }) => {
   const dialog = await chooseFile(page, '演示工程.ap21', Buffer.from('not-a-tia-project'))
 
   const alert = dialog.getByRole('alert')
   await expect(alert).toContainText('LadderLab 不能直接读取整个 TIA 工程。')
-  await expect(alert).toContainText('Openness 导出单个 LAD 块 XML 和 PLC 标签表 XML')
+  await expect(alert).toContainText('在博图里选中 LAD 块 → 打印 → 存成 PDF')
+  await expect(alert).toContainText('用 Openness 导出块 XML 和 PLC 标签表 XML，打成 ZIP 后导入')
   await expect(dialog.getByText('准备导入', { exact: true })).toHaveCount(0)
 })
 

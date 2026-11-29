@@ -1,0 +1,512 @@
+.tia-print-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 160;
+  display: grid;
+  place-items: center;
+  padding: 16px;
+  background: color-mix(in srgb, var(--frame-ink) 46%, transparent);
+}
+
+.tia-print-backdrop.is-closing {
+  pointer-events: none;
+}
+
+.tia-print-viewer {
+  display: flex;
+  width: min(1460px, 100%);
+  height: calc(100vh - 32px);
+  height: calc(100dvh - 32px);
+  flex-direction: column;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface);
+  box-shadow: var(--shadow-overlay);
+  color: var(--text);
+}
+
+.tia-print-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 14px 18px 12px;
+  border-bottom: 1px solid var(--border);
+}
+
+.tia-print-head-main {
+  min-width: 0;
+}
+
+.tia-print-head h2 {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+}
+
+.tia-print-file {
+  max-width: 70ch;
+  margin: 3px 0 0;
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 11.5px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tia-print-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.tia-print-badges span {
+  padding: 2px 7px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--raised);
+  color: var(--muted);
+  font-size: 10.5px;
+  line-height: 1.5;
+}
+
+.tia-print-badges .is-local {
+  border-color: color-mix(in srgb, var(--accent, #2f7d5b) 34%, var(--border));
+  color: color-mix(in srgb, var(--accent, #2f7d5b) 82%, var(--text));
+}
+
+.tia-print-close {
+  width: 32px;
+  min-width: 32px;
+  height: 32px;
+}
+
+.tia-print-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 10px 14px;
+  padding: 10px 18px;
+  border-bottom: 1px solid var(--border);
+  background: var(--raised);
+}
+
+.tia-print-field {
+  display: grid;
+  gap: 3px;
+  color: var(--muted);
+  font-size: 10.5px;
+}
+
+.tia-print-field select {
+  height: 32px;
+  padding: 0 26px 0 9px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  font-size: 12px;
+}
+
+.tia-print-field select:disabled {
+  opacity: 0.55;
+}
+
+.tia-print-jump {
+  display: none;
+  min-width: 190px;
+}
+
+.tia-print-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-left: auto;
+}
+
+.tia-print-status-line {
+  min-height: 20px;
+  padding: 2px 18px 0;
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.5;
+}
+
+.tia-print-status-line:empty {
+  min-height: 0;
+  padding: 0;
+}
+
+.tia-print-inline-error {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 0 18px 8px;
+  padding: 8px 10px;
+  border: 1px solid color-mix(in srgb, #c0392b 35%, var(--border));
+  border-radius: 6px;
+  background: color-mix(in srgb, #c0392b 8%, var(--surface));
+  color: color-mix(in srgb, #c0392b 72%, var(--text));
+  font-size: 11.5px;
+  line-height: 1.55;
+}
+
+.tia-print-inline-error button {
+  border: 0;
+  background: none;
+  color: inherit;
+  cursor: pointer;
+  font-size: 15px;
+  line-height: 1;
+}
+
+.tia-print-body {
+  display: grid;
+  flex: 1;
+  min-height: 0;
+  grid-template-columns: 236px minmax(0, 1fr);
+}
+
+.tia-print-index {
+  min-height: 0;
+  overflow-y: auto;
+  padding: 13px 11px 18px;
+  border-right: 1px solid var(--border);
+  background: var(--surface);
+}
+
+.tia-print-index-title {
+  margin: 0 4px 7px;
+  color: var(--muted);
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.tia-print-index ul {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.tia-print-index li button {
+  display: grid;
+  width: 100%;
+  gap: 2px;
+  padding: 7px 8px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: none;
+  color: var(--text);
+  cursor: pointer;
+  text-align: left;
+}
+
+.tia-print-index li button:hover {
+  background: var(--raised);
+}
+
+.tia-print-index li button.is-active {
+  border-color: color-mix(in srgb, var(--accent, #2f7d5b) 34%, var(--border));
+  background: color-mix(in srgb, var(--accent, #2f7d5b) 8%, var(--surface));
+}
+
+.tia-print-index li strong {
+  overflow: hidden;
+  font-size: 12px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tia-print-index li span {
+  color: var(--muted);
+  font-size: 10.5px;
+}
+
+.tia-print-index-hint {
+  margin: 14px 4px 0;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+  color: var(--muted);
+  font-size: 10.5px;
+  line-height: 1.6;
+}
+
+.tia-print-scroll {
+  position: relative;
+  min-width: 0;
+  overflow: auto;
+  padding: 16px 20px 26px;
+  background:
+    linear-gradient(color-mix(in srgb, var(--frame-ink) 3%, transparent), color-mix(in srgb, var(--frame-ink) 3%, transparent)),
+    var(--raised);
+  overscroll-behavior: contain;
+}
+
+.tia-print-pages {
+  display: flex;
+  min-width: min-content;
+  flex-direction: column;
+  align-items: center;
+  gap: 18px;
+}
+
+.tia-print-page {
+  width: 100%;
+  max-width: 1500px;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: #ffffff;
+  box-shadow: 0 3px 14px rgba(25, 20, 22, 0.08);
+}
+
+.tia-print-page-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 12px;
+  border-bottom: 1px solid #e7e2e0;
+  background: #f8f6f5;
+  color: #302a2c;
+}
+
+.tia-print-page-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 10px;
+  min-width: 0;
+  font-size: 11px;
+}
+
+.tia-print-page-title strong {
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.tia-print-page-title span {
+  color: #6c6467;
+  font-size: 10.5px;
+}
+
+.tia-print-page-title .tia-print-continued {
+  padding: 1px 6px;
+  border: 1px solid #d7cfcc;
+  border-radius: 999px;
+  background: #fff;
+  color: #6c6467;
+  font-size: 10px;
+}
+
+.tia-print-page-export {
+  flex: none;
+  min-height: 28px;
+  padding: 0 9px;
+  font-size: 11px;
+}
+
+.tia-print-paper {
+  display: flex;
+  justify-content: center;
+  overflow-x: auto;
+  padding: 10px;
+  background: #ffffff;
+}
+
+.tia-print-paper img,
+.tia-print-paper canvas {
+  display: block;
+  max-width: none;
+  height: auto;
+  background: #ffffff;
+}
+
+.tia-print-canvas-host {
+  position: relative;
+  flex: none;
+  min-height: 420px;
+  background: #ffffff;
+}
+
+.tia-print-canvas-host canvas {
+  opacity: 0;
+  transition: opacity 140ms ease;
+}
+
+.tia-print-canvas-host canvas.is-painted {
+  opacity: 1;
+}
+
+.tia-print-placeholder {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  border: 1px dashed #ded7d4;
+  background: #ffffff;
+}
+
+.tia-print-page-failed {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 8px;
+  padding: 20px;
+  background: #ffffff;
+  color: #6c6467;
+  font-size: 12px;
+  text-align: center;
+}
+
+.tia-print-spinner {
+  display: inline-block;
+  width: 18px;
+  height: 18px;
+  border: 2px solid color-mix(in srgb, var(--muted) 30%, transparent);
+  border-top-color: color-mix(in srgb, var(--muted) 82%, transparent);
+  border-radius: 50%;
+  animation: tia-print-spin 700ms linear infinite;
+}
+
+@keyframes tia-print-spin {
+  to { transform: rotate(360deg); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tia-print-spinner {
+    animation: none;
+  }
+}
+
+.tia-print-footnote {
+  margin: 0;
+  padding: 2px 0 4px;
+  color: var(--muted);
+  font-size: 10.5px;
+  text-align: center;
+}
+
+.tia-print-empty {
+  margin: 40px 0;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.tia-print-loading {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  color: var(--muted);
+  font-size: 12.5px;
+}
+
+.tia-print-error {
+  display: grid;
+  max-width: 460px;
+  gap: 8px;
+  margin: auto;
+  padding: 28px;
+  text-align: center;
+}
+
+.tia-print-error strong {
+  font-size: 15px;
+}
+
+.tia-print-error p {
+  margin: 0;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.65;
+}
+
+.tia-print-error .button {
+  justify-self: center;
+}
+
+.tia-print-error-hint {
+  padding: 8px 10px;
+  border-radius: 6px;
+  background: var(--raised);
+}
+
+@media (max-width: 980px) {
+  .tia-print-backdrop {
+    padding: 0;
+  }
+
+  .tia-print-viewer {
+    width: 100%;
+    height: 100vh;
+    height: 100dvh;
+    border: 0;
+    border-radius: 0;
+  }
+
+  .tia-print-head {
+    padding: 11px 13px 9px;
+  }
+
+  .tia-print-file {
+    max-width: 46ch;
+  }
+
+  .tia-print-toolbar {
+    gap: 8px 10px;
+    padding: 8px 13px;
+  }
+
+  .tia-print-jump {
+    display: grid;
+    flex: 1 1 170px;
+  }
+
+  .tia-print-actions {
+    width: 100%;
+    margin-left: 0;
+  }
+
+  .tia-print-actions .button {
+    flex: 1;
+  }
+
+  .tia-print-body {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .tia-print-index {
+    display: none;
+  }
+
+  .tia-print-scroll {
+    padding: 9px 7px 18px;
+  }
+
+  .tia-print-page-head {
+    padding: 6px 8px;
+  }
+
+  .tia-print-page-export {
+    display: none;
+  }
+
+  .tia-print-paper {
+    justify-content: flex-start;
+    padding: 5px;
+  }
+}

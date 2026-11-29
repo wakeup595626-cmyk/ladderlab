@@ -279,8 +279,9 @@ export function readTiaImportArchive(bytes: Uint8Array, fileName = '导入包.zi
   if (projectFiles.length > 0) {
     throw new TiaZipError(
       'project-not-supported',
-      '这是 TIA 工程文件（.ap21/.zap21），不是 Openness 导出的块 XML。LadderLab 不能直接读取整个 TIA 工程，'
-      + '请在 TIA 里用 Openness 导出单个 LAD 块 XML 和 PLC 标签表 XML，或打包成 ZIP 再导入。',
+      '这是 TIA 工程文件（.ap21/.zap21），不是 Openness 导出的块 XML。LadderLab 不能直接读取整个 TIA 工程。'
+      + '想要和博图里一模一样的画面：在博图里选中 LAD 块 → 打印 → 存成 PDF，再导入这个 PDF。'
+      + '想要在网页里继续编辑梯形图：用 Openness 导出单个 LAD 块 XML 和 PLC 标签表 XML，打包成 ZIP 再导入。',
     )
   }
 

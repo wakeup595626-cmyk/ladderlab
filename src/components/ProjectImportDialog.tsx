@@ -11,7 +11,9 @@ import {
 import type { ProgramIssue } from '../lib/io'
 import { convertTiaLadBlock, TiaImportError } from '../lib/tiaLadXml'
 import type { SkippedNetwork } from '../lib/tiaLadXml'
-import { readTiaImportArchive, TiaZipError, ZIP_LIMITS } from '../lib/tiaProjectZip'
+import { detectPrintSourceKind, TIA_PRINT_LIMITS } from '../lib/tiaPrintDoc'
+import { readTiaPrintArchive, TiaPrintArchiveError } from '../lib/tiaPrintImages'
+import { readTiaImportArchive, TiaZipError } from '../lib/tiaProjectZip'
 import { useModalFocus } from '../lib/useModalFocus'
 import { usePresence } from '../lib/usePresence'
 import { CloseIcon, ImportIcon } from './Icons'
@@ -21,6 +23,8 @@ interface ProjectImportDialogProps {
   open: boolean
   onClose: () => void
   onImport: (program: Program) => void
+  /** 博图打印稿（PDF / 图片 / 含图片的 ZIP）不解析成梯形图，交给原样查看器。 */
+  onOpenPrint: (file: File) => void
 }
 
 interface TiaPreviewInfo {
@@ -71,10 +75,18 @@ function extensionOf(name: string): string {
   return index === -1 ? '' : name.slice(index).toLowerCase()
 }
 
-export default function ProjectImportDialog({ open, onClose, onImport }: ProjectImportDialogProps) {
+export default function ProjectImportDialog({ open, onClose, onImport, onOpenPrint }: ProjectImportDialogProps) {
   const { present, closing } = usePresence(open, 180)
   if (!present) return null
-  return <ProjectImportDialogContent open={open} closing={closing} onClose={onClose} onImport={onImport} />
+  return (
+    <ProjectImportDialogContent
+      open={open}
+      closing={closing}
+      onClose={onClose}
+      onImport={onImport}
+      onOpenPrint={onOpenPrint}
+    />
+  )
 }
 
 interface ProjectImportDialogContentProps extends Omit<ProjectImportDialogProps, 'open'> {
@@ -82,7 +94,13 @@ interface ProjectImportDialogContentProps extends Omit<ProjectImportDialogProps,
   closing: boolean
 }
 
-function ProjectImportDialogContent({ open, closing, onClose, onImport }: ProjectImportDialogContentProps) {
+function ProjectImportDialogContent({
+  open,
+  closing,
+  onClose,
+  onImport,
+  onOpenPrint,
+}: ProjectImportDialogContentProps) {
   const [preview, setPreview] = useState<ImportPreview | null>(null)
   const [partialOffer, setPartialOffer] = useState<PartialOfferView | null>(null)
   const [error, setError] = useState('')
@@ -175,14 +193,27 @@ function ProjectImportDialogContent({ open, closing, onClose, onImport }: Projec
     const requestId = requestGate.begin()
     try {
       const extension = extensionOf(file.name)
-      const sizeLimit = extension === '.zip' ? ZIP_LIMITS.archiveBytes : MAX_IMPORT_BYTES
+      const printKind = detectPrintSourceKind(file.name)
+      if (printKind === 'pdf' || printKind === 'images') {
+        if (file.size > TIA_PRINT_LIMITS.bytes) {
+          throw new Error(
+            `打印稿超过 ${Math.round(TIA_PRINT_LIMITS.bytes / (1024 * 1024))} MB 上限，请分块打印后再导入`,
+          )
+        }
+        // PDF / 截图不转成梯形图，直接进「博图打印稿」查看器原样显示。
+        onOpenPrint(file)
+        onClose()
+        return
+      }
+      const sizeLimit = extension === '.zip' ? TIA_PRINT_LIMITS.bytes : MAX_IMPORT_BYTES
       if (file.size > sizeLimit) {
-        throw new Error(`工程文件超过 ${sizeLimit / (1024 * 1024)} MB 上限，请精简后再导入`)
+        throw new Error(`文件超过 ${Math.round(sizeLimit / (1024 * 1024))} MB 上限，请精简后再导入`)
       }
       if (TIA_PROJECT_EXTENSIONS.includes(extension)) {
         throw new Error(
           '这是 TIA 工程文件（.ap21/.zap21），LadderLab 不能直接读取整个 TIA 工程。'
-          + '请在 TIA 里用 Openness 导出单个 LAD 块 XML 和 PLC 标签表 XML，打成 ZIP 后再导入。',
+          + '想要和博图里一模一样的画面：在博图里选中 LAD 块 → 打印 → 存成 PDF，再导入这个 PDF。'
+          + '想要在网页里继续编辑梯形图：用 Openness 导出块 XML 和 PLC 标签表 XML，打成 ZIP 后导入。',
         )
       }
       if (extension === '.xml' || extension === '.scl' || extension === '.s7dcl') {
@@ -193,7 +224,24 @@ function ProjectImportDialogContent({ open, closing, onClose, onImport }: Projec
       if (extension === '.zip') {
         const bytes = new Uint8Array(await file.arrayBuffer())
         if (!requestGate.isCurrent(requestId)) return
-        const bundle = readTiaImportArchive(bytes, file.name)
+        let bundle: ReturnType<typeof readTiaImportArchive> | null = null
+        let opennessFailure: unknown = null
+        try {
+          bundle = readTiaImportArchive(bytes, file.name)
+        } catch (reason) {
+          opennessFailure = reason
+        }
+        if (!bundle) {
+          // 不是 Openness 导出包，再看它是不是博图打印稿（整份 PDF 或一批截图）。
+          try {
+            readTiaPrintArchive(bytes, file.name)
+          } catch {
+            throw opennessFailure
+          }
+          onOpenPrint(file)
+          onClose()
+          return
+        }
         if (!requestGate.isCurrent(requestId)) return
         if (bundle.kind === 'ladderlab') {
           inspectText(bundle.json.text, `${file.name} · ${bundle.json.path}`, file.size, requestId)
@@ -267,7 +315,7 @@ function ProjectImportDialogContent({ open, closing, onClose, onImport }: Projec
         <div className="project-import-head">
           <div>
             <h2 id="project-import-title">导入工程</h2>
-            <p>支持 LadderLab 工程文件，以及 TIA Portal Openness 导出的梯形图 ZIP。</p>
+            <p>可导入博图打印的梯形图 PDF、截图、LadderLab 工程，以及 Openness 导出的梯形图 ZIP。</p>
           </div>
           <button type="button" className="icon-button" onClick={onClose} aria-label="关闭导入工程">
             <CloseIcon size={18} />
@@ -289,23 +337,40 @@ function ProjectImportDialogContent({ open, closing, onClose, onImport }: Projec
               onDrop={handleDrop}
             >
               <span className="project-import-icon" aria-hidden="true"><ImportIcon size={24} /></span>
-              <strong>拖入工程文件</strong>
-              <span>支持 `.ladderlab.json`、`.json`（最大 5 MB），或包含块 XML + 标签表 XML 的 `.zip`（最大 8 MB）</span>
+              <strong>拖入工程文件或打印稿</strong>
+              <span>支持 `.pdf`、`.png`、`.jpg`、`.jpeg`、`.webp`、`.zip`，以及 `.ladderlab.json` 工程文件</span>
               <button ref={firstButtonRef} type="button" className="project-import-file" onClick={() => fileInputRef.current?.click()}>
                 选择文件
               </button>
               <input
                 ref={fileInputRef}
                 type="file"
-                accept=".json,.ladderlab.json,.zip,application/json,application/zip"
+                accept=".json,.ladderlab.json,.zip,.pdf,.png,.jpg,.jpeg,.webp,application/json,application/zip,application/pdf,image/png,image/jpeg,image/webp"
                 hidden
                 onChange={(event) => void inspectFile(event.target.files?.[0])}
               />
             </div>
 
+            <div className="project-import-paths">
+              <div className="project-import-path">
+                <strong>要跟博图里一模一样</strong>
+                <span>
+                  博图里右键 LAD 块 → 打印 → 存成 PDF，导入这个 PDF。
+                  网页原样显示博图的画面，可导出 2×/3×/4× PNG。
+                </span>
+              </div>
+              <div className="project-import-path">
+                <strong>要能继续编辑梯形图</strong>
+                <span>
+                  用 Openness 导出块 XML + 变量表 XML，打成 ZIP。
+                  定时器、比较、MOVE 等复杂指令导入前会提示跳过。
+                </span>
+              </div>
+            </div>
+
             <p className="project-import-hint">
-              TIA 侧操作：在项目树里右键 LAD 块 → Openness 导出（XML），再导出 PLC 变量表为 XML，
-              两个文件放进同一个 ZIP。不能直接导入 `.ap21` 工程包，也不会生成能下载回 TIA 的工程。
+              打印稿按文档版式原样显示，不在网页里编辑；要改逻辑请回博图改完重新打印。
+              不能直接导入 `.ap21` 工程包，也不会生成能下载回 TIA 的工程。
             </p>
 
             <details
@@ -443,6 +508,7 @@ function ProjectImportDialogContent({ open, closing, onClose, onImport }: Projec
 
 function formatTiaError(reason: unknown): string {
   if (reason instanceof TiaZipError) return reason.message
+  if (reason instanceof TiaPrintArchiveError) return reason.message
   if (reason instanceof TiaImportError) {
     if (reason.details.length === 0) return reason.message
     return `${reason.message}\n${reason.details.join('\n')}`

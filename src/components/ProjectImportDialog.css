@@ -62,6 +62,40 @@
   line-height: 1.6;
 }
 
+/* 两条导入路线差异很大，并排摆出来比一段长说明更容易选对。 */
+.project-import-paths {
+  display: grid;
+  gap: 8px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.project-import-path {
+  display: grid;
+  gap: 4px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-card);
+  background: var(--raised);
+}
+
+.project-import-path strong {
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.project-import-path span {
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.55;
+}
+
+@media (max-width: 560px) {
+  .project-import-paths {
+    grid-template-columns: 1fr;
+  }
+}
+
 .project-import-drop {
   display: flex;
   min-height: 210px;
