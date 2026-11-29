@@ -21,6 +21,9 @@ export const TIA_PRINT_IMAGE_EXTENSIONS = ['.png', '.jpg', '.jpeg', '.webp'] as 
 
 export type TiaPrintSourceKind = 'pdf' | 'images' | 'archive' | 'unsupported'
 
+/** 博图不同语言/版本对“程序段”的叫法，用来把提示写成打印稿上的原话。 */
+export type TiaPrintNetworkTerm = '程序段' | '网络' | 'Network' | 'Netzwerk'
+
 export interface TiaPrintBlockHeading {
   /** 块名，例如 MotorCtrlB。 */
   name: string
@@ -36,6 +39,8 @@ export interface TiaPrintPageLabel {
   block: TiaPrintBlockHeading
   /** 这一页上出现的程序段号，用来提示“第几段在第几页”。 */
   networks: number[]
+  /** 打印稿里实际用的叫法，例如中文博图打印成「网络 1」时为“网络”。 */
+  networkTerm: TiaPrintNetworkTerm
   /** 块名是否为上一页延续（本页没有出现块标题）。 */
   continued: boolean
 }
@@ -130,17 +135,32 @@ function trailingNamePart(raw: string): string {
   return wide.length > 0 ? wide[wide.length - 1] : ''
 }
 
-/** 一页里出现的程序段号；博图打印会在每段前写「程序段 N」或「Network N」。 */
+/**
+ * 一页里出现的程序段号；博图打印会在每段前写「程序段 N」「网络 N」或「Network N」。
+ * 中文博图的打印稿用的是「网络」，早期版本和英文版用「程序段」「Network」。
+ */
 export function detectNetworkNumbers(text: string): number[] {
   if (!text) return []
   const found = new Set<number>()
-  const pattern = /(?:程序段|程序段号|Network|Netzwerk)\s*(\d{1,4})/gi
+  const pattern = /(?:程序段号|程序段|网络|Network|Netzwerk)\s*(\d{1,4})/gi
   let match: RegExpExecArray | null
   while ((match = pattern.exec(text)) !== null) {
     const value = Number(match[1])
     if (Number.isFinite(value) && value > 0) found.add(value)
   }
   return [...found].sort((a, b) => a - b)
+}
+
+/** 认出这份打印稿用的是哪种叫法；没有程序段号时返回 null。 */
+export function detectNetworkTerm(text: string): TiaPrintNetworkTerm | null {
+  if (!text) return null
+  const match = text.match(/(程序段号|程序段|网络|Network|Netzwerk)\s*\d{1,4}/i)
+  if (!match) return null
+  const word = match[1]
+  if (/^netzwerk$/i.test(word)) return 'Netzwerk'
+  if (/^network$/i.test(word)) return 'Network'
+  if (word === '网络') return '网络'
+  return '程序段'
 }
 
 /**
@@ -152,15 +172,19 @@ export function labelPrintPages(
 ): TiaPrintPageLabel[] {
   const labels: TiaPrintPageLabel[] = []
   let current: TiaPrintBlockHeading = { name: fallbackName, type: '', number: null }
+  let currentTerm: TiaPrintNetworkTerm = '程序段'
 
   pageTexts.forEach((text, index) => {
     const heading = detectBlockHeading(text)
     const continued = heading === null && labels.length > 0
     if (heading) current = heading
+    const term = detectNetworkTerm(text)
+    if (term) currentTerm = term
     labels.push({
       page: index + 1,
       block: current,
       networks: detectNetworkNumbers(text),
+      networkTerm: currentTerm,
       continued,
     })
   })

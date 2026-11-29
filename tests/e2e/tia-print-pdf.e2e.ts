@@ -74,10 +74,12 @@ test('博图打印 PDF 原样显示、识别块名和程序段，并能导出单
   const firstPage = viewer.getByTestId('tia-print-page').nth(0)
   const secondPage = viewer.getByTestId('tia-print-page').nth(1)
   await expect(firstPage.getByText('MotorCtrlB [FC2]', { exact: true })).toBeVisible()
-  await expect(firstPage.getByText('程序段 1–3', { exact: true })).toBeVisible()
+  // 标签按打印稿原文的叫法显示；这份样例打印的是 Network。
+  await expect(firstPage.getByText('Network 1–3', { exact: true })).toBeVisible()
   await expect(secondPage.getByText('MotorCtrlB [FC2]', { exact: true })).toBeVisible()
   await expect(secondPage.getByText('续页', { exact: true })).toBeVisible()
-  await expect(secondPage.getByText('程序段 4', { exact: true })).toBeVisible()
+  await expect(secondPage.getByText('Network 4', { exact: true })).toBeVisible()
+  await expect(viewer.getByText('程序段号未标出', { exact: true })).toHaveCount(0)
   await expect(viewer.getByRole('navigation', { name: '打印稿目录' })).toContainText('MotorCtrlB [FC2]')
   await expect(viewer.getByRole('navigation', { name: '打印稿目录' })).toContainText('2 页 · 第 1 页起')
 

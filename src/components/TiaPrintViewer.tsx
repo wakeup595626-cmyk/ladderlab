@@ -108,8 +108,8 @@ function describeError(reason: unknown): string {
   return '打印稿读取失败。'
 }
 
-function formatNetworks(numbers: readonly number[]): string {
-  if (numbers.length === 0) return '程序段号未标出'
+function formatNetworks(numbers: readonly number[], term = '程序段'): string {
+  if (numbers.length === 0) return `${term}号未标出`
   const sorted = [...new Set(numbers)].sort((a, b) => a - b)
   const parts: string[] = []
   let start = sorted[0]
@@ -125,7 +125,7 @@ function formatNetworks(numbers: readonly number[]): string {
   }
   parts.push(start === previous ? String(start) : `${start}–${previous}`)
   const shown = parts.slice(0, 4).join('、')
-  return `程序段 ${shown}${parts.length > 4 ? '…' : ''}`
+  return `${term} ${shown}${parts.length > 4 ? '…' : ''}`
 }
 
 function yieldToMain(): Promise<void> {
@@ -388,6 +388,7 @@ function TiaPrintViewerContent({
       page,
       block: { name: projectName, type: '', number: null },
       networks: [],
+      networkTerm: '程序段',
       continued: false,
     }
   )
@@ -706,7 +707,7 @@ function TiaPrintViewerContent({
                             <strong>{blockDisplayName(label.block)}</strong>
                             <span>第 {page} / {pageCount} 页</span>
                             {label.continued && <span className="tia-print-continued">续页</span>}
-                            <span>{formatNetworks(label.networks)}</span>
+                            <span>{formatNetworks(label.networks, label.networkTerm)}</span>
                           </div>
                           <button
                             type="button"

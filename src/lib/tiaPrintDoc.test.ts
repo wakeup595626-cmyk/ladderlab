@@ -8,6 +8,7 @@ import {
   blockLikelyMatches,
   detectBlockHeading,
   detectNetworkNumbers,
+  detectNetworkTerm,
   detectPrintSourceKind,
   groupPrintPages,
   isPrintImageName,
@@ -67,6 +68,11 @@ describe('博图打印稿：程序段号', () => {
     expect(detectNetworkNumbers('程序段 1\n程序段 2\nNetwork 7')).toEqual([1, 2, 7])
   })
 
+  it('中文博图打印稿里的「网络 N」也认', () => {
+    expect(detectNetworkNumbers('网络 1\n网络 2')).toEqual([1, 2])
+    expect(detectNetworkNumbers('MotorCtrlB [FC2]\n网络 3 :\n网络 4 :')).toEqual([3, 4])
+  })
+
   it('去重并排序', () => {
     expect(detectNetworkNumbers('程序段 5 程序段 3 程序段 5')).toEqual([3, 5])
   })
@@ -74,6 +80,23 @@ describe('博图打印稿：程序段号', () => {
   it('忽略 0 和空文本', () => {
     expect(detectNetworkNumbers('程序段 0')).toEqual([])
     expect(detectNetworkNumbers('')).toEqual([])
+  })
+})
+
+describe('博图打印稿：程序段叫法', () => {
+  it('按打印稿原文认出叫法', () => {
+    expect(detectNetworkTerm('网络 1')).toBe('网络')
+    expect(detectNetworkTerm('程序段 2')).toBe('程序段')
+    expect(detectNetworkTerm('程序段号 2')).toBe('程序段')
+    expect(detectNetworkTerm('Network 3')).toBe('Network')
+    expect(detectNetworkTerm('Netzwerk 4')).toBe('Netzwerk')
+    expect(detectNetworkTerm('这一段没有编号')).toBeNull()
+  })
+
+  it('续页沿用上一页的叫法', () => {
+    const labels = labelPrintPages(['MotorCtrlB [FC2]\n网络 1', '网络 2'])
+    expect(labels.map((label) => label.networkTerm)).toEqual(['网络', '网络'])
+    expect(labels[1].networks).toEqual([2])
   })
 })
 
