@@ -5,7 +5,7 @@ import {
   getNodeAtPath,
   tagAddressProblem,
   updateContact,
-  updateOutput,
+  updateOutputAt,
   updateTag,
 } from '../state/programOps'
 import { parseOperandInput } from './operandInput'
@@ -15,7 +15,7 @@ import { FIELD_LIMITS } from './limits'
 /** 一个操作数编辑目标：序号触点（按树路径定位）或程序段输出。 */
 export type OperandEditTarget =
   | { kind: 'contact'; path: number[] }
-  | { kind: 'output' }
+  | { kind: 'output'; path?: number[] }
 
 export type OperandCommitResult =
   | { ok: true; program: Program; operand: string; note: string }
@@ -29,7 +29,7 @@ export interface InlineOperandFieldsInput {
   addressChanged: boolean
 }
 
-const INSTANCE_KINDS: ReadonlySet<OutputKind> = new Set<OutputKind>(['TON', 'TOF', 'TONR', 'CTU'])
+const INSTANCE_KINDS: ReadonlySet<OutputKind> = new Set<OutputKind>(['TON', 'TOF', 'TONR', 'CTU', 'R_TRIG'])
 const INTEGER_KINDS: ReadonlySet<OutputKind> = new Set<OutputKind>([
   'MOVE',
   'ADD',
@@ -56,8 +56,11 @@ export function operandKindOf(
   if (target.kind === 'output') {
     const rung = program.rungs.find((item) => item.id === rungId)
     if (!rung) return null
-    if (isInstanceOutput(rung.output.kind)) return 'INSTANCE'
-    return isIntegerOutput(rung.output.kind) ? 'INT' : 'BOOL'
+    const node = target.path ? getNodeAtPath(program, rungId, target.path) : null
+    const output = target.path ? (node?.type === 'output' ? node : null) : rung.output
+    if (!output) return null
+    if (isInstanceOutput(output.kind)) return 'INSTANCE'
+    return isIntegerOutput(output.kind) ? 'INT' : 'BOOL'
   }
   const node = getNodeAtPath(program, rungId, target.path)
   if (!node || node.type !== 'contact') return null
@@ -87,7 +90,8 @@ export function boundTagOf(
   if (!rung) return null
   let reference = ''
   if (target.kind === 'output') {
-    reference = rung.output.tag
+    const node = target.path ? getNodeAtPath(program, rungId, target.path) : null
+    reference = target.path ? (node?.type === 'output' ? node.tag : '') : rung.output.tag
   } else {
     const node = getNodeAtPath(program, rungId, target.path)
     reference = node?.type === 'contact' ? node.tag : ''
@@ -104,8 +108,9 @@ export function inlineEditTarget(program: Program, selection: Selection): Operan
   if (selection.wholeRung || selection.wire) return null
   const rung = program.rungs.find((item) => item.id === selection.rungId)
   if (!rung) return null
-  if (!selection.path) return { kind: 'output' }
+  if (!selection.path) return rung.terminalOpen ? null : { kind: 'output' }
   const node = getNodeAtPath(program, selection.rungId, selection.path)
+  if (node?.type === 'output') return { kind: 'output', path: selection.path }
   return node?.type === 'contact'
     ? { kind: 'contact', path: selection.path }
     : null
@@ -122,7 +127,10 @@ function referenceOf(
 ): string {
   const rung = program.rungs.find((item) => item.id === rungId)
   if (!rung) return ''
-  if (target.kind === 'output') return rung.output.tag
+  if (target.kind === 'output') {
+    const node = target.path ? getNodeAtPath(program, rungId, target.path) : null
+    return target.path ? (node?.type === 'output' ? node.tag : '') : rung.output.tag
+  }
   const node = getNodeAtPath(program, rungId, target.path)
   return node?.type === 'contact' ? node.tag : ''
 }
@@ -134,7 +142,7 @@ function writeReference(
   reference: string,
 ): Program {
   return target.kind === 'output'
-    ? updateOutput(program, rungId, { tag: reference })
+    ? updateOutputAt(program, rungId, target.path ?? null, { tag: reference })
     : updateContact(program, rungId, target.path, { tag: reference })
 }
 
@@ -192,7 +200,7 @@ export function commitOperandInput(
     if (!isOutput) return fail('操作数不能为空，请输入变量名或地址。')
     return {
       ok: true,
-      program: updateOutput(program, rungId, { tag: '' }),
+      program: writeReference(program, rungId, target, ''),
       operand: '',
       note: '已清空输出操作数',
     }
@@ -203,16 +211,14 @@ export function commitOperandInput(
     if (!kind) return fail('定时器、计数器这里要填实例名，例如 T1。')
     const bound = ensureAddressTag(program, parsed.address, kind)
     if ('error' in bound) return fail(bound.error)
-    const next = isOutput
-      ? updateOutput(bound.program, rungId, { tag: bound.tag.name })
-      : updateContact(bound.program, rungId, target.path, { tag: bound.tag.name })
+    const next = writeReference(bound.program, rungId, target, bound.tag.name)
     return { ok: true, program: next, operand: parsed.address, note: `已绑定 ${parsed.address}` }
   }
 
   if (expectedKind === 'INSTANCE') {
     return {
       ok: true,
-      program: updateOutput(program, rungId, { tag: parsed.symbol }),
+      program: writeReference(program, rungId, target, parsed.symbol),
       operand: parsed.symbol,
       note: `实例名已改为 ${parsed.symbol}`,
     }
@@ -220,9 +226,7 @@ export function commitOperandInput(
 
   const bound = bindSymbol(program, expectedKind, parsed.symbol)
   if (!bound.ok) return fail(bound.error)
-  const next = isOutput
-    ? updateOutput(bound.program, rungId, { tag: parsed.symbol })
-    : updateContact(bound.program, rungId, target.path, { tag: parsed.symbol })
+  const next = writeReference(bound.program, rungId, target, parsed.symbol)
   return {
     ok: true,
     program: next,
@@ -359,7 +363,7 @@ export function commitInlineOperandFields(
     if (fields.addressChanged) return fail('清空输出操作数时不要同时修改地址。', 'address')
     return {
       ok: true,
-      program: updateOutput(program, rungId, { tag: '' }),
+      program: writeReference(program, rungId, target, ''),
       operand: '',
       note: '已清空输出操作数',
     }

@@ -50,7 +50,7 @@ function operationBitWidth(program: Program, name: string): 8 | 16 | 32 {
 function walkNodes(program: Program, visit: (node: ContactNode) => void) {
   const walk = (nodes: LadderNode[]) => nodes.forEach((node) => {
     if (node.type === 'contact') visit(node)
-    else node.branches.forEach(walk)
+    else if (node.type === 'parallel') node.branches.forEach(walk)
   })
   contentRungs(program).forEach((rung) => walk(rung.nodes))
 }
@@ -155,26 +155,6 @@ function evalContact(node: ContactNode, runtime: Runtime): boolean {
     case 'CMP': return compare(readIntValue(runtime, node.tag), node.compare)
     default: return false
   }
-}
-
-function evalChain(chain: LadderNode[], incoming: boolean, runtime: Runtime): boolean {
-  let power = incoming
-  for (const node of chain) {
-    if (node.type === 'contact') {
-      const closed = evalContact(node, runtime)
-      power = power && closed
-      runtime.nodePower[node.id] = power
-    } else {
-      // 还没闭合的草稿支路不参与能流，仿真按主线（第一条支路）计算。
-      const active = node.open === true ? node.branches.slice(0, 1) : node.branches
-      const branches = active.map((branch) => node.open !== true && branch.length === 0
-        ? false
-        : evalChain(branch, power, runtime))
-      power = power && branches.some(Boolean)
-      runtime.nodePower[node.id] = power
-    }
-  }
-  return power
 }
 
 /** 执行一个输出，并返回它向右侧继续传递的能流（用于同段串联多个输出）。 */
@@ -328,9 +308,9 @@ function evalNetwork(
     if (node.type === 'parallel') {
       const active = node.open === true ? node.branches.slice(0, 1) : node.branches
       let any = false
-      for (const branch of active) {
+      for (const [index, branch] of active.entries()) {
         const branchPower = node.open !== true && branch.length === 0
-          ? false
+          ? node.passThrough === true && index === 0 && power
           : evalNetwork(branch, power, runtime, dtMs, program)
         if (branchPower) any = true
       }
@@ -367,6 +347,7 @@ export function createRuntime(program: Program): Runtime {
       if (node.type === 'output') outputs.push(node)
       else if (node.type === 'parallel') node.branches.forEach(collect)
     })
+    collect(rung.nodes)
     collect(rung.network ?? [])
     for (const output of outputs) {
       const instanceName = normalizeReference(output.tag)
@@ -400,12 +381,12 @@ export function step(program: Program, previous: Runtime, dtMs: number): Runtime
     scanCount: previous.scanCount + 1, simTime: previous.simTime + dtMs,
   }
   for (const rung of contentRungs(program)) {
-    const power = evalChain(rung.nodes, true, runtime)
+    const power = evalNetwork(rung.nodes, true, runtime, dtMs, program)
     runtime.rungPower[rung.id] = power
     if (rung.network?.length) {
       const result = evalNetwork(rung.network, power, runtime, dtMs, program)
       runtime.outputPower[rung.output.id] = result
-    } else {
+    } else if (!rung.terminalOpen) {
       runtime.outputPower[rung.output.id] = power
       applyOutput(rung.output, power, runtime, dtMs, program)
     }

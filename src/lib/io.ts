@@ -130,6 +130,7 @@ function validateReferences(
       if (node.type === 'output') outputs.push(node)
       else if (node.type === 'parallel') node.branches.forEach(walk)
     })
+    walk(rung.nodes)
     walk(rung.network ?? [])
     return outputs
   }
@@ -293,15 +294,16 @@ function validateReferences(
       requireVariable(output.stepTag, rungNumber, '步号变量')
       requireBoolOrInstanceQ(output.pulseTag, rungNumber, 'PATTERN 节拍变量')
     }
-    if (rung.output.kind !== 'NETWORK') checkOutputFields(rung.output)
+    if (!rung.terminalOpen && rung.output.kind !== 'NETWORK') checkOutputFields(rung.output)
     networkOutputs(rung).forEach(checkOutputFields)
   })
 }
 
-function parseNode(value: unknown, where: string, depth = 0): LadderNode {
+function parseNode(value: unknown, where: string, depth = 0, outputIds = new Set<string>()): LadderNode {
   if (depth > MAX_DEPTH) fail(`${where} 的并联层数超过 ${MAX_DEPTH} 层。`)
   const node = record(value, where)
   const type = text(node.type, `${where}.type`)
+  if (type === 'output') return { type: 'output', ...parseOutputElement(node, where, outputIds) }
   if (type === 'contact') {
     const kind = text(node.kind, `${where}.kind`) as ContactKind
     if (!CONTACT_KINDS.includes(kind)) fail(`${where}.kind 不是支持的触点类型。`)
@@ -330,7 +332,7 @@ function parseNode(value: unknown, where: string, depth = 0): LadderNode {
       : undefined
     const branches = node.branches.map((branch, index) => {
       if (!Array.isArray(branch)) fail(`${where}.branches[${index}] 必须是数组。`)
-      return branch.map((item, itemIndex) => parseNode(item, `${where}.branches[${index}][${itemIndex}]`, depth + 1))
+      return branch.map((item, itemIndex) => parseNode(item, `${where}.branches[${index}][${itemIndex}]`, depth + 1, outputIds))
     })
     return {
       type: 'parallel',
@@ -338,9 +340,10 @@ function parseNode(value: unknown, where: string, depth = 0): LadderNode {
       branches,
       ...(node.open === true ? { open: true } : {}),
       ...(autoTagId ? { autoTagId } : {}),
+      ...(node.passThrough === true ? { passThrough: true } : {}),
     }
   }
-  return fail(`${where}.type 只能是 contact 或 parallel。`)
+  return fail(`${where}.type 只能是 contact、parallel 或 output。`)
 }
 
 function parseOutputElement(value: unknown, where: string, outputIds: Set<string>): OutputElement {
@@ -422,6 +425,7 @@ function parseNetworkElement(
       branches,
       ...(node.open === true ? { open: true } : {}),
       ...(autoTagId ? { autoTagId } : {}),
+      ...(node.passThrough === true ? { passThrough: true } : {}),
     }
   }
   if (type === 'output') {
@@ -526,6 +530,9 @@ function parseProgramValue(input: unknown, strict: boolean): ParsedProgramStruct
     const rung = record(item, where)
     if (!Array.isArray(rung.nodes)) fail(`${where}.nodes 必须是数组。`)
     const parsedOutput = parseOutputElement(rung.output, `${where}.output`, outputIds)
+    if (rung.terminalOpen === true && (parsedOutput.kind !== 'COIL' || parsedOutput.tag.trim() || rung.network !== undefined)) {
+      fail(`${where}.terminalOpen 只能用于没有固定输出及多输出网络的线路。`)
+    }
     let parsedNetwork: NetworkElement[] | undefined
     if (rung.network !== undefined) {
       if (!Array.isArray(rung.network)) fail(`${where}.network 必须是数组。`)
@@ -544,8 +551,9 @@ function parseProgramValue(input: unknown, strict: boolean): ParsedProgramStruct
       label: typeof rung.label === 'string'
         ? capped(rung.label, FIELD_LIMITS.rungLabel, '程序段名称', `${where}.label`)
         : '',
-      nodes: rung.nodes.map((node, nodeIndex) => parseNode(node, `${where}.nodes[${nodeIndex}]`)),
+      nodes: rung.nodes.map((node, nodeIndex) => parseNode(node, `${where}.nodes[${nodeIndex}]`, 0, outputIds)),
       output: parsedOutput,
+      ...(rung.terminalOpen === true ? { terminalOpen: true } : {}),
       ...(parsedNetwork ? { network: parsedNetwork } : {}),
     }
   })

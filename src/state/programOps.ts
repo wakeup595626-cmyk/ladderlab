@@ -38,12 +38,20 @@ export function nextTagName(program: Program, kind: TagKind): string {
   return `${base}${index}`
 }
 
-export function nextInstanceName(program: Program, prefix: 'T' | 'C'): string {
+export function nextInstanceName(program: Program, prefix: 'T' | 'C' | 'R'): string {
   // 编译要求实例名不能与变量表重名，自动命名也必须遵守，否则复制一个定时器
   // 就会生成一个立即编译失败的工程。
   const names = new Set<string>()
   for (const tag of program.tags) names.add(normalizeReference(tag.name))
-  for (const rung of program.rungs) names.add(normalizeReference(rung.output.tag))
+  const collect = (nodes: NetworkElement[]) => nodes.forEach((node) => {
+    if (node.type === 'output') names.add(normalizeReference(node.tag))
+    else if (node.type === 'parallel') node.branches.forEach(collect)
+  })
+  for (const rung of program.rungs) {
+    names.add(normalizeReference(rung.output.tag))
+    collect(rung.nodes)
+    collect(rung.network ?? [])
+  }
   let index = 1
   while (names.has(`${prefix}${index}`)) index += 1
   return `${prefix}${index}`
@@ -159,6 +167,16 @@ function rewriteRefs(program: Program, oldName: string, newName: string): Progra
   const mapChain = (chain: LadderNode[]): LadderNode[] =>
     chain.map((node) => {
       if (node.type === 'contact') return { ...node, tag: rewrote(node.tag) }
+      if (node.type === 'output') return {
+        ...node,
+        tag: rewrote(node.tag),
+        resetTag: node.resetTag ? rewrote(node.resetTag) : node.resetTag,
+        qTag: node.qTag ? rewrote(node.qTag) : node.qTag,
+        valueTag: node.valueTag ? rewrote(node.valueTag) : node.valueTag,
+        sourceTag: node.sourceTag ? rewrote(node.sourceTag) : node.sourceTag,
+        pulseTag: node.pulseTag ? rewrote(node.pulseTag) : node.pulseTag,
+        stepTag: node.stepTag ? rewrote(node.stepTag) : node.stepTag,
+      }
       return { ...node, branches: node.branches.map(mapChain) }
     })
 
@@ -312,6 +330,7 @@ export function tagUsageCounts(program: Program): Map<string, number> {
   const walk = (chain: LadderNode[]) => {
     for (const node of chain) {
       if (node.type === 'contact') add(node.tag)
+      else if (node.type === 'output') addOutput(node)
       else node.branches.forEach(walk)
     }
   }
@@ -432,6 +451,7 @@ export function tagsInRung(program: Program, rung: Rung): TagDef[] {
   const walk = (chain: LadderNode[]) => {
     for (const node of chain) {
       if (node.type === 'contact') take(node.tag)
+      else if (node.type === 'output') takeOutput(node)
       else node.branches.forEach(walk)
     }
   }
@@ -459,6 +479,34 @@ export function tagsInRung(program: Program, rung: Rung): TagDef[] {
 
 function withRung(program: Program, rungId: string, update: (rung: Rung) => Rung): Program {
   return { ...program, rungs: program.rungs.map((rung) => (rung.id === rungId ? update(rung) : rung)) }
+}
+
+/** 把旧的只读多输出网络转换为同序可编辑线路；原始元件和 ID 均保留。 */
+export function makeNetworkEditable(program: Program, rungId: string): Program {
+  const rung = program.rungs.find((item) => item.id === rungId)
+  if (!rung?.network?.length || rung.output.kind !== 'NETWORK') return program
+  return withRung(program, rungId, (item) => {
+    const { network, ...rest } = item
+    return {
+      ...rest,
+      nodes: [...item.nodes, ...(network ?? [])],
+      output: { id: item.output.id, kind: 'COIL', tag: '' },
+      terminalOpen: true,
+    }
+  })
+}
+
+/** 最右侧输出后的插入点首次使用时，将固定输出转成可编辑线路节点。 */
+function prepareTerminalSlot(program: Program, rungId: string, slot: InsertSlot): Program {
+  const rung = program.rungs.find((item) => item.id === rungId)
+  if (!rung || rung.terminalOpen || rung.network?.length || isBlankRung(rung)
+    || slot.chain.length !== 0 || slot.index !== rung.nodes.length + 1) return program
+  return withRung(program, rungId, (item) => ({
+    ...item,
+    nodes: [...item.nodes, { ...item.output, type: 'output' }],
+    output: { id: uid('o'), kind: 'COIL', tag: '' },
+    terminalOpen: true,
+  }))
 }
 
 function sanitizeChain(chain: LadderNode[]): LadderNode[] {
@@ -558,6 +606,7 @@ function sameCompare(left: ContactNode['compare'], right: ContactNode['compare']
 
 function sameNode(left: LadderNode, right: LadderNode): boolean {
   if (left.type !== right.type || left.id !== right.id) return false
+  if (left.type === 'output') return right.type === 'output' && JSON.stringify(left) === JSON.stringify(right)
   if (left.type === 'contact') {
     return right.type === 'contact'
       && left.kind === right.kind
@@ -566,6 +615,7 @@ function sameNode(left: LadderNode, right: LadderNode): boolean {
   }
   return right.type === 'parallel'
     && Boolean(left.open) === Boolean(right.open)
+    && Boolean(left.passThrough) === Boolean(right.passThrough)
     && left.branches.length === right.branches.length
     && left.branches.every((branch, index) => sameNodes(branch, right.branches[index]))
 }
@@ -617,12 +667,14 @@ function insertAfter(chain: LadderNode[], path: number[], node: LadderNode): Lad
 }
 
 export function insertNodeAt(program: Program, rungId: string, slot: InsertSlot, node: LadderNode): Program {
+  const original = program
+  program = prepareTerminalSlot(program, rungId, slot)
   const rung = program.rungs.find((item) => item.id === rungId)
-  if (!rung) return program
+  if (!rung) return original
   const inserted = insertAtPath(rung.nodes, slot.chain, slot.index, node)
-  if (!inserted) return program
+  if (!inserted) return original
   const nodes = sanitizeChain(inserted)
-  if (sameNodes(nodes, rung.nodes)) return program
+  if (sameNodes(nodes, rung.nodes)) return original
   return withRung(program, rungId, (item) => ({ ...item, nodes }))
 }
 
@@ -688,6 +740,58 @@ function cloneNetworkElement(node: NetworkElement, regenerateIds = true): Networ
   }
 }
 
+/** 粘贴带实例的指令时分配新名称，并同步片段内部的实例引用。 */
+function renameClonedInstances(program: Program, chains: LadderNode[][], terminal?: OutputElement): void {
+  const used = new Set(program.tags.map((tag) => normalizeReference(tag.name)))
+  const collectUsed = (nodes: NetworkElement[]) => nodes.forEach((node) => {
+    if (node.type === 'output') used.add(normalizeReference(node.tag))
+    else if (node.type === 'parallel') node.branches.forEach(collectUsed)
+  })
+  for (const rung of program.rungs) {
+    used.add(normalizeReference(rung.output.tag))
+    collectUsed(rung.nodes)
+    collectUsed(rung.network ?? [])
+  }
+  const mapping = new Map<string, string>()
+  const outputs: OutputElement[] = terminal ? [terminal] : []
+  const collect = (nodes: LadderNode[]) => nodes.forEach((node) => {
+    if (node.type === 'output') outputs.push(node)
+    else if (node.type === 'parallel') node.branches.forEach(collect)
+  })
+  chains.forEach(collect)
+  for (const output of outputs) {
+    const prefix = output.kind === 'CTU' ? 'C' : output.kind === 'R_TRIG' ? 'R'
+      : ['TON', 'TOF', 'TONR'].includes(output.kind) ? 'T' : null
+    if (!prefix) continue
+    const old = normalizeReference(output.tag)
+    let index = 1
+    while (used.has(`${prefix}${index}`)) index += 1
+    const name = `${prefix}${index}`
+    used.add(name)
+    if (old) mapping.set(old, name)
+    output.tag = name
+  }
+  const rewrite = (ref: string | undefined): string | undefined => {
+    if (!ref) return ref
+    const dot = ref.indexOf('.')
+    const base = normalizeReference(dot < 0 ? ref : ref.slice(0, dot))
+    const replacement = mapping.get(base)
+    return replacement ? replacement + (dot < 0 ? '' : ref.slice(dot)) : ref
+  }
+  const rewriteOutput = (output: OutputElement) => {
+    for (const key of ['resetTag', 'qTag', 'valueTag', 'sourceTag', 'pulseTag', 'stepTag'] as const) {
+      output[key] = rewrite(output[key])
+    }
+  }
+  if (terminal) rewriteOutput(terminal)
+  const walk = (nodes: LadderNode[]) => nodes.forEach((node) => {
+    if (node.type === 'contact') node.tag = rewrite(node.tag) ?? node.tag
+    else if (node.type === 'output') rewriteOutput(node)
+    else node.branches.forEach(walk)
+  })
+  chains.forEach(walk)
+}
+
 function cloneRungForProgram(program: Program, source: Rung, labelSuffix = ''): Rung {
   const cloneNode = (node: LadderNode): LadderNode =>
     node.type === 'contact'
@@ -696,9 +800,11 @@ function cloneRungForProgram(program: Program, source: Rung, labelSuffix = ''): 
           id: uid('c'),
           ...(node.compare ? { compare: { ...node.compare } } : {}),
         }
-      : { ...node, id: uid('par'), branches: node.branches.map((branch) => branch.map(cloneNode)) }
+      : node.type === 'output'
+        ? { ...cloneOutputElement(node, uid('x')), type: 'output' }
+        : { ...node, id: uid('par'), branches: node.branches.map((branch) => branch.map(cloneNode)) }
   const clearsOutputs = ['TON', 'TOF', 'TONR', 'CTU'].includes(source.output.kind)
-  return {
+  const copy: Rung = {
     ...source,
     id: uid('r'),
     label: labelSuffix && source.label ? `${source.label}${labelSuffix}` : source.label,
@@ -706,14 +812,14 @@ function cloneRungForProgram(program: Program, source: Rung, labelSuffix = ''): 
     output: cloneOutputElement({
       ...source.output,
       id: uid('o'),
-      tag: ['TON', 'TOF', 'TONR'].includes(source.output.kind)
-        ? nextInstanceName(program, 'T')
-        : source.output.kind === 'CTU' ? nextInstanceName(program, 'C') : source.output.tag,
+      tag: source.output.tag,
       // resetTag 是 TONR / CTU 的运行输入，复制后应保留；只解除真正的输出绑定。
       ...(clearsOutputs ? { qTag: undefined, valueTag: undefined } : {}),
     }),
     ...(source.network ? { network: source.network.map((node: NetworkElement) => cloneNetworkElement(node)) } : {}),
   }
+  renameClonedInstances(program, [copy.nodes, ...(copy.network ? [copy.network] : [])], copy.output)
+  return copy
 }
 
 /** 剪贴板中的程序段快照：保留 ID，但与当前工程里的任何对象都不共享引用。 */
@@ -721,7 +827,9 @@ export function snapshotRung(rung: Rung): Rung {
   const cloneNode = (node: LadderNode): LadderNode =>
     node.type === 'contact'
       ? { ...node, ...(node.compare ? { compare: { ...node.compare } } : {}) }
-      : { ...node, branches: node.branches.map((branch) => branch.map(cloneNode)) }
+      : node.type === 'output'
+        ? { ...cloneOutputElement(node), type: 'output' }
+        : { ...node, branches: node.branches.map((branch) => branch.map(cloneNode)) }
   return {
     ...rung,
     nodes: rung.nodes.map(cloneNode),
@@ -777,16 +885,18 @@ export function deleteRung(program: Program, rungId: string): Program {
 }
 
 export function moveNode(program: Program, rungId: string, from: number[], to: InsertSlot): Program {
+  const original = program
+  program = prepareTerminalSlot(program, rungId, to)
   const rung = program.rungs.find((item) => item.id === rungId)
-  if (!rung) return program
+  if (!rung) return original
   const source = resolveNodeAtPath(rung.nodes, from)
   const targetChain = chainAtPath(rung.nodes, to.chain)
   if (!source || !targetChain || !Number.isInteger(to.index) || to.index < 0 || to.index > targetChain.length) {
-    return program
+    return original
   }
 
   // 目标链以完整源节点路径开头，表示目标是该节点自己的子树，必须拒绝。
-  if (startsWithPath(to.chain, from)) return program
+  if (startsWithPath(to.chain, from)) return original
 
   const sourceChain = from.slice(0, -1)
   const sourceIndex = from[from.length - 1]
@@ -804,11 +914,11 @@ export function moveNode(program: Program, rungId: string, from: number[], to: I
   }
 
   const removed = removeNodeAtPath(rung.nodes, from)
-  if (!removed) return program
+  if (!removed) return original
   const inserted = insertAtPath(removed.nodes, nextChain, nextIndex, source.node)
-  if (!inserted) return program
+  if (!inserted) return original
   const nodes = sanitizeChain(inserted)
-  if (sameNodes(nodes, rung.nodes)) return program
+  if (sameNodes(nodes, rung.nodes)) return original
   return withRung(program, rungId, (item) => ({ ...item, nodes }))
 }
 
@@ -946,13 +1056,15 @@ export function insertContactAt(
   slot: InsertSlot,
   kind: ContactKind,
 ): Program {
+  const original = program
+  program = prepareTerminalSlot(program, rungId, slot)
   const rung = program.rungs.find((item) => item.id === rungId)
   const chain = rung ? chainAtPath(rung.nodes, slot.chain) : null
   if (!rung || !chain || !Number.isInteger(slot.index) || slot.index < 0 || slot.index > chain.length) {
-    return program
+    return original
   }
   const made = makeContactNode(program, kind)
-  if (!made.node) return program
+  if (!made.node) return original
   return insertNodeAt(made.program, rungId, slot, made.node)
 }
 
@@ -1111,7 +1223,9 @@ export function openBranchAtSlot(
   program: Program,
   rungId: string,
   slot: InsertSlot,
+  addSibling = false,
 ): OpenedBranch | null {
+  program = prepareTerminalSlot(program, rungId, slot)
   const rung = program.rungs.find((item) => item.id === rungId)
   if (!rung) return null
   const chain = chainAtPath(rung.nodes, slot.chain)
@@ -1119,34 +1233,22 @@ export function openBranchAtSlot(
 
   if (!Number.isInteger(slot.index) || slot.index < 0 || slot.index > chain.length) return null
 
-  // 支路末尾直接追加同组的下一条支路。这样第 2、3 条支路也能继续分支，
-  // 不必绕回主线；新支路有真实回接点，因此无需再走草稿合并。
-  if (slot.index === chain.length && chain.length > 0 && slot.chain.length > 0) {
+  if (addSibling && slot.index === chain.length && chain.length > 0 && slot.chain.length > 0) {
     const parallelPath = slot.chain.slice(0, -1)
     const parent = getNodeAtPath(program, rungId, parallelPath)
     if (!parent || parent.type !== 'parallel') return null
     const made = makeContactNode(program, 'NO')
     if (!made.node) return null
     const madeNode = made.node
-    const nextNodes = mapChain(rung.nodes, parallelPath, (node) => (
-      node.type === 'parallel'
-        ? { ...node, branches: [...node.branches, [madeNode]] }
-        : node
-    ))
+    const nextNodes = mapChain(rung.nodes, parallelPath, (node) => node.type === 'parallel'
+      ? { ...node, branches: [...node.branches, [madeNode]] } : node)
     return {
-      program: withRung(made.program, rungId, (item) => ({
-        ...item,
-        nodes: sanitizeChain(nextNodes),
-      })),
-      nodeId: made.node.id,
-      parallelId: parent.id,
-      mode: 'sibling',
+      program: withRung(made.program, rungId, (item) => ({ ...item, nodes: sanitizeChain(nextNodes) })),
+      nodeId: madeNode.id, parallelId: parent.id, mode: 'sibling',
     }
   }
 
-  // 起点、中间点都能向下打开草稿；空链和主线路末尾没有可回接的主线，
-  // 继续拒绝，避免生成永远无法闭合的双线。
-  if (chain.length === 0 || slot.index >= chain.length) return null
+  // 末尾也从所选位置分叉，而不是退回到外层并联组的起点。
   const made = makeContactNode(program, 'NO')
   if (!made.node) return null
   const parallel: LadderNode = {
@@ -1187,13 +1289,14 @@ export function closeOpenBranchAt(
   const node = getNodeAtPath(program, rungId, parallelPath)
   if (!node || node.type !== 'parallel' || node.open !== true) return null
   const main = node.branches[0] ?? []
-  if (!Number.isInteger(closeIndex) || closeIndex < 1 || closeIndex > main.length) return null
+  if (!Number.isInteger(closeIndex) || closeIndex < (main.length === 0 ? 0 : 1) || closeIndex > main.length) return null
   const parentChain = parallelPath.slice(0, -1)
   const nodeIndex = parallelPath[parallelPath.length - 1]
   const closed: LadderNode = {
     ...node,
     open: false,
     autoTagId: undefined,
+    passThrough: closeIndex === 0 || undefined,
     branches: [main.slice(0, closeIndex), ...node.branches.slice(1)],
   }
   const replaced = updateChainAtPath(rung.nodes, parentChain, (chain) => [
@@ -1298,6 +1401,10 @@ function cloneChainForPaste(chain: LadderNode[]): LadderNode[] {
       })
       continue
     }
+    if (node.type === 'output') {
+      next.push({ ...cloneOutputElement(node, uid('x')), type: 'output' })
+      continue
+    }
     next.push({
       ...node,
       id: uid('par'),
@@ -1307,8 +1414,10 @@ function cloneChainForPaste(chain: LadderNode[]): LadderNode[] {
   return next
 }
 
-export function cloneNodesForPaste(nodes: LadderNode[]): LadderNode[] {
-  return cloneChainForPaste(nodes)
+export function cloneNodesForPaste(nodes: LadderNode[], program?: Program): LadderNode[] {
+  const cloned = cloneChainForPaste(nodes)
+  if (program) renameClonedInstances(program, [cloned])
+  return cloned
 }
 
 /** 按顺序把一段元件插进同一个插入点之后，形成连续串联。 */
@@ -1319,6 +1428,7 @@ export function insertNodesAt(
   nodes: LadderNode[],
 ): { program: Program; ids: string[] } | null {
   if (nodes.length === 0) return null
+  program = prepareTerminalSlot(program, rungId, slot)
   const rung = program.rungs.find((item) => item.id === rungId)
   if (!rung) return null
   const chain = chainAtPath(rung.nodes, slot.chain)
@@ -1478,8 +1588,56 @@ export function updateOutput(program: Program, rungId: string, patch: Partial<Om
   return withRung(program, rungId, (rung) => ({ ...rung, output: { ...rung.output, ...patch } }))
 }
 
+export function updateOutputAt(program: Program, rungId: string, path: number[] | null, patch: Partial<Omit<OutputElement, 'id'>>): Program {
+  if (!path) return updateOutput(program, rungId, patch)
+  const node = getNodeAtPath(program, rungId, path)
+  if (!node || node.type !== 'output') return program
+  return withRung(program, rungId, (rung) => ({
+    ...rung,
+    nodes: mapChain(rung.nodes, path, (item) => item.type === 'output' ? { ...item, ...patch } : item),
+  }))
+}
+
+export function changeOutputKindAt(program: Program, rungId: string, path: number[] | null, kind: OutputKind): Program {
+  if (!path) return changeOutputKind(program, rungId, kind)
+  const rung = program.rungs.find((item) => item.id === rungId)
+  const node = getNodeAtPath(program, rungId, path)
+  if (!rung || !node || node.type !== 'output' || kind === 'NETWORK') return program
+  const prepared = withRung(program, rungId, (item) => ({ ...item, output: node }))
+  const changed = changeOutputKind(prepared, rungId, kind)
+  let output = changed.rungs.find((item) => item.id === rungId)?.output
+  if (!output || output.kind !== kind) return program
+  const instancePrefix = kind === 'CTU' ? 'C' : kind === 'R_TRIG' ? 'R'
+    : ['TON', 'TOF', 'TONR'].includes(kind) ? 'T' : null
+  if (instancePrefix && node.kind !== kind) output = { ...output, tag: nextInstanceName(program, instancePrefix) }
+  return withRung(changed, rungId, (item) => ({
+    ...item,
+    output: rung.output,
+    nodes: mapChain(item.nodes, path, (current) => current.type === 'output' ? { ...output, type: 'output' } : current),
+  }))
+}
+
+export function insertOutputAt(program: Program, rungId: string, slot: InsertSlot, kind: OutputKind): { program: Program; nodeId: string } | null {
+  if (kind === 'NETWORK') return null
+  program = prepareTerminalSlot(program, rungId, slot)
+  const rung = program.rungs.find((item) => item.id === rungId)
+  if (!rung || !chainAtPath(rung.nodes, slot.chain)) return null
+  const id = uid('x')
+  const prepared = withRung(program, rungId, (item) => ({ ...item, output: { id, kind: 'COIL', tag: '' } }))
+  const made = changeOutputKind(prepared, rungId, kind)
+  let output = made.rungs.find((item) => item.id === rungId)?.output
+  if (!output || output.kind !== kind) return null
+  const instancePrefix = kind === 'CTU' ? 'C' : kind === 'R_TRIG' ? 'R'
+    : ['TON', 'TOF', 'TONR'].includes(kind) ? 'T' : null
+  if (instancePrefix) output = { ...output, tag: nextInstanceName(program, instancePrefix) }
+  const restored = withRung(made, rungId, (item) => ({ ...item, output: rung.output }))
+  const inserted = insertNodeAt(restored, rungId, slot, { ...output, type: 'output' })
+  return inserted === restored ? null : { program: inserted, nodeId: id }
+}
+
 export function changeOutputKind(program: Program, rungId: string, kind: OutputKind): Program {
-  const next = ['MOVE', 'ADD', 'SUB', 'SHL', 'ROL', 'PATTERN'].includes(kind) ? ensureTag(program, 'INT') : program
+  let next = ['MOVE', 'ADD', 'SUB', 'SHL', 'ROL', 'PATTERN'].includes(kind) ? ensureTag(program, 'INT') : program
+  if (['COIL', 'SET', 'RESET', 'PATTERN'].includes(kind)) next = ensureTag(next, 'BOOL')
   const rung = next.rungs.find((item) => item.id === rungId)
   if (!rung) return program
   const base = rung.output
@@ -1497,6 +1655,8 @@ export function changeOutputKind(program: Program, rungId: string, kind: OutputK
     output = { id: base.id, kind, tag: nextInstanceName(next, 'C'), pv: 5, resetTag: '' }
   } else if (kind === 'TON' || kind === 'TOF' || kind === 'TONR') {
     output = { id: base.id, kind, tag: nextInstanceName(next, 'T'), pt: 3000 }
+  } else if (kind === 'R_TRIG') {
+    output = { id: base.id, kind, tag: nextInstanceName(next, 'R') }
   } else if (kind === 'PATTERN') {
     const intTag = next.tags.find((tag) => tag.kind === 'INT')
     const boolTag = next.tags.find((tag) => tag.kind === 'BOOL')

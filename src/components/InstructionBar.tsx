@@ -267,8 +267,8 @@ export default function InstructionBar({
             const allowed = isInstructionAllowed(profile, entry)
             const placement = entry.family === 'output'
               ? (insertTarget
-                  ? '点击替换' + segmentLabel + '的输出，也可拖动'
-                  : '请先在图纸上点 + 选择程序段，再替换输出')
+                  ? '点击插入到' + segmentLabel + '，' + targetAnchorLabel + '，也可拖动'
+                  : '请先在图纸上点 + 选择插入位，再点这里')
               : (insertTarget
                   ? '点击插入到' + segmentLabel + '，' + targetAnchorLabel + '，也可拖动'
                   : '请先在图纸上点 + 选择插入位，再点这里')

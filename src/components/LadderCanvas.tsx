@@ -95,12 +95,13 @@ export interface LadderCanvasProps {
     label: string,
   ) => void
   onRenameRung?: (rungId: string, label: string) => void
+  onMakeNetworkEditable?: (rungId: string) => void
   /** 插入点菜单：选中触点种类后插到这个位置。 */
   onInsertAt?: (slot: SlotRef, kind: ContactKind) => void
   /** 用户点了某个「+」：记住该位置并持续标色，供收藏指令连续插入。 */
   onArmInsert?: (slot: SlotRef) => void
   /** 插入点菜单：在这个位置向下打开一条并联分支。 */
-  onOpenBranchAt?: (slot: SlotRef) => void
+  onOpenBranchAt?: (slot: SlotRef, addSibling?: boolean) => void
   /** 已打开的并联分支，在主线插入位处闭合。 */
   onMergeBranchAt?: (rungId: string, parallelPath: number[], closeIndex: number) => void
   /** 插入点菜单：把剪贴板里的元件按顺序粘到这里。 */
@@ -109,8 +110,8 @@ export interface LadderCanvasProps {
   /** 插入点菜单顶部的收藏指令，顺序即显示顺序；缺省时不显示收藏区。 */
   favoriteIds?: readonly string[]
   onToggleFavorite?: (family: InstructionFamily, kind: ContactKind | OutputKind) => void
-  /** 插入点菜单里选择输出类指令：替换该程序段末尾的输出。 */
-  onChangeOutput?: (kind: OutputKind, rungId?: string) => void
+  /** 插入点菜单里选择输出类指令。 */
+  onChangeOutput?: (kind: OutputKind, rungId?: string, slot?: SlotRef) => void
   /** Ctrl/Shift 点击元件时扩展选择。 */
   onExtendSelect?: (rungId: string, path: number[], mode: 'toggle' | 'range') => void
   /** 删除当前选中的元件；删除整个程序段仍走 onDeleteRung。 */
@@ -439,6 +440,11 @@ function measureNode(
     memo.set(node, size)
     return size
   }
+  if (node.type === 'output') {
+    const size = outputSize(node, m)
+    memo.set(node, size)
+    return size
+  }
   if (node.branches.length === 0) {
     const size = {
       width: m.emptyChainW + m.parallelGutter * 2 + m.parallelJoinW,
@@ -705,7 +711,7 @@ function renderSlot(
     context.mergeTarget
     && context.mergeTarget.rungId === context.rungId
     && pathsEqual(context.mergeTarget.chain, chain)
-    && index >= 1,
+    && (index >= 1 || chainLength === 0),
   )
   const favoriteTarget = Boolean(
     context.insertTarget
@@ -1147,9 +1153,9 @@ function renderNode(
   mergeColumn?: number,
   splitColumn?: number,
 ): ReactNode {
-  return node.type === 'contact'
-    ? renderContact(node, context, path, incomingPower)
-    : renderParallel(node, context, path, incomingPower, mergeColumn, splitColumn)
+  if (node.type === 'contact') return renderContact(node, context, path, incomingPower)
+  if (node.type === 'output') return renderOutput(node, context, context.rungId, false, false, path)
+  return renderParallel(node, context, path, incomingPower, mergeColumn, splitColumn)
 }
 
 function renderChain(
@@ -1842,11 +1848,12 @@ function renderOutput(
   rungId: string,
   placeholder = false,
   readOnly = false,
+  path: number[] | null = null,
 ): ReactNode {
   if (output.kind === 'NETWORK') return null
   const m = context.metrics
   const size = outputSize(output, m)
-  const selected = !readOnly && isSelected(context, null)
+  const selected = !readOnly && isSelected(context, path)
   const powered = context.runtime.outputPower[output.id] === true
   const q = readOutputQ(output, context.runtime)
   const details = tagDetails(context.tags, output.tag)
@@ -1858,8 +1865,8 @@ function renderOutput(
   // Bezier 顶点位于 ±15；导线停在顶点，避免伸进括号内部。
   const coilLeadIn = symbolX - 15
   const coilLeadOut = symbolX + 15
-  const selection = { rungId, path: null }
-  const isDropTarget = !readOnly && context.dragTarget?.type === 'output'
+  const selection = { rungId, path }
+  const isDropTarget = !path && !readOnly && context.dragTarget?.type === 'output'
     && context.dragTarget.rungId === rungId
 
   return (
@@ -1874,8 +1881,10 @@ function renderOutput(
         selected ? 'is-selected' : '',
         isDropTarget ? 'is-drop-target' : '',
       ].filter(Boolean).join(' ')}
-      data-drop={JSON.stringify({ type: 'output', rungId })}
+      data-drop={JSON.stringify(path ? { type: 'node', rungId, path } : { type: 'output', rungId })}
       data-output-id={output.id}
+      data-node-id={path ? output.id : undefined}
+      data-node-path={path ? path.join('.') : undefined}
       data-operand={details.bound ? details.address : details.name}
       role={readOnly ? undefined : 'button'}
       tabIndex={readOnly ? undefined : 0}
@@ -1904,6 +1913,10 @@ function renderOutput(
           () => selectAndEdit(context, selection, event.currentTarget),
         )
       }}
+      onPointerDown={!readOnly && path ? (event) => {
+        event.stopPropagation()
+        context.beginDrag(event, { type: 'node', rungId, path }, OUTPUT_LABELS[output.kind], 'node:' + rungId + ':' + path.join('.'))
+      } : undefined}
     >
       <title>
         {placeholder
@@ -2002,7 +2015,7 @@ function measureRung(
   const network = hasNetwork
     ? measureNetworkChain(rung.network ?? [], m, networkMeasureMemo)
     : { width: 0, height: 0, lineY: 0 }
-  const output = placeholder || hasNetwork
+  const output = placeholder || hasNetwork || rung.terminalOpen
     ? { width: 0, height: 0, lineY: 0 }
     : outputSize(rung.output, m)
   const chainX = m.railLeft + m.chainLeft
@@ -2012,7 +2025,7 @@ function measureRung(
     : hasNetwork
       ? networkX + network.width + m.outputToRail + m.railRight
       : chainX + chain.width + m.chainToOutput
-        + output.width + m.outputToRail + m.railRight
+        + output.width + (rung.terminalOpen ? 0 : m.slotW) + m.outputToRail + m.railRight
   const width = Math.max(m.minWidth, naturalWidth, Math.ceil(availableWidth))
   // 主线路固定在图框内的同一高度：含指令框的程序段不会把整段触点压低，
   // 相邻程序段的元件才能落在同一条水平线上。
@@ -2033,7 +2046,7 @@ function measureRung(
     networkX,
     outputX: hasNetwork
       ? networkX + network.width
-      : width - m.railRight - m.outputToRail - output.width,
+      : width - m.railRight - m.outputToRail - output.width - (rung.terminalOpen ? 0 : m.slotW),
     width,
     naturalWidth,
     height,
@@ -2067,7 +2080,7 @@ function collectNodeIds(
   network: NetworkElement[] = [],
 ): string[] {
   const local = nodes.flatMap((node) => (
-    node.type === 'contact'
+    node.type !== 'parallel'
       ? [node.id]
       : [node.id, ...node.branches.flatMap((branch) => collectNodeIds(branch))]
   ))
@@ -2159,6 +2172,7 @@ interface RungSectionProps {
   onDeleteRung: (rungId: string) => void
   onMoveRung: (rungId: string, delta: -1 | 1) => void
   onRenameRung?: (rungId: string, label: string) => void
+  onMakeNetworkEditable?: (rungId: string) => void
   onDeleteNode?: (rungId: string, path: number[]) => void
 }
 
@@ -2206,6 +2220,7 @@ function RungSection({
   onDeleteRung,
   onMoveRung,
   onRenameRung,
+  onMakeNetworkEditable,
   onDeleteNode,
 }: RungSectionProps) {
   const scrollRef = useRef<HTMLDivElement>(null)
@@ -2253,7 +2268,9 @@ function RungSection({
   const selectedLabel = selectedNode
     ? selectedNode.type === 'contact'
       ? CONTACT_LABELS[selectedNode.kind] + (selectedNode.tag ? ' · ' + selectedNode.tag : '')
-      : '并联分支 · ' + selectedNode.branches.length + ' 路'
+      : selectedNode.type === 'output'
+        ? OUTPUT_LABELS[selectedNode.kind] + (selectedNode.tag ? ' · ' + selectedNode.tag : '')
+        : '并联分支 · ' + selectedNode.branches.length + ' 路'
     : ''
   // 整段选择是显式状态，避免和“选中输出线圈”的 path:null 混淆。
   const wholeRungSelected = rungSelected && context.selection?.wholeRung === true
@@ -2427,6 +2444,11 @@ function RungSection({
         </div>
         <div className="ll-rung-header-right">
           <div className="ll-rung-tools" role="toolbar" aria-label={segmentLabel + ' 编辑工具'}>
+            {rung.network?.length && onMakeNetworkEditable && (
+              <button type="button" className="ll-tool" data-no-rung-drag onClick={() => onMakeNetworkEditable(rung.id)}>
+                编辑多输出网络
+              </button>
+            )}
             {selectedNode && localSelection && onDeleteNode && (
               <button
                 type="button"
@@ -2698,11 +2720,18 @@ function RungSection({
                   x2={layout.outputX}
                   y2={layout.centerY}
                 />
-                <g transform={'translate(' + layout.outputX + ', ' + layout.outputY + ')'}>
-                  {renderOutput(rung.output, rungContext, rung.id, false)}
-                </g>
+                {!rung.terminalOpen && (
+                  <>
+                    <g transform={'translate(' + layout.outputX + ', ' + layout.outputY + ')'}>
+                      {renderOutput(rung.output, rungContext, rung.id, false)}
+                    </g>
+                    <g transform={'translate(' + (layout.outputX + layout.output.width) + ', ' + layout.centerY + ')'}>
+                      {renderSlot(rungContext, [], rung.nodes.length + 1, rung.nodes.length + 1, 0, powered)}
+                    </g>
+                  </>
+                )}
                 {renderTerminalCap(
-                  layout.outputX + layout.output.width,
+                  layout.outputX + layout.output.width + (rung.terminalOpen ? 0 : metrics.slotW),
                   layout.centerY,
                   powered,
                 )}
@@ -2746,6 +2775,7 @@ function sameRungSection(previous: Readonly<RungSectionProps>, next: Readonly<Ru
     || previous.spark !== next.spark
     || previous.rungClipboardCount !== next.rungClipboardCount
     || Boolean(previous.onRenameRung) !== Boolean(next.onRenameRung)
+    || Boolean(previous.onMakeNetworkEditable) !== Boolean(next.onMakeNetworkEditable)
     || Boolean(previous.onDeleteNode) !== Boolean(next.onDeleteNode)
     || !sameRuntimeForRung(previous.context.runtime, next.context.runtime, next.rung)
     || previous.context.tags !== next.context.tags
@@ -2779,6 +2809,7 @@ function sameNodeRuntime(
     return false
   }
   if (node.type === 'contact') return true
+  if (node.type === 'output') return sameNetworkOutputRuntime(previous, next, node)
   return node.branches.every((branch) => branch.every(
     (child) => sameNodeRuntime(previous, next, child),
   ))
@@ -2912,8 +2943,8 @@ interface SlotMenuProps {
   onClose: (restoreFocus?: boolean) => void
   onPick: (kind: ContactKind) => void
   onToggleFavorite?: (family: InstructionFamily, kind: ContactKind | OutputKind) => void
-  onChangeOutput?: (kind: OutputKind, rungId?: string) => void
-  onBranch: () => void
+  onChangeOutput?: (kind: OutputKind, rungId?: string, slot?: SlotRef) => void
+  onBranch: (addSibling?: boolean) => void
   onPaste: () => void
   onNotice?: (message: string) => void
 }
@@ -2963,11 +2994,7 @@ function SlotMenu({
     }))
     .filter((section) => section.entries.length > 0)
 
-  const atBranchEnd = request.chainLength > 0
-    && request.chain.length > 0
-    && request.index === request.chainLength
-  const canBranch = request.chainLength > 0
-    && (request.index < request.chainLength || request.chain.length > 0)
+  const canBranch = true
 
   const pickEntry = (entry: InstructionEntry) => {
     if (entry.family === 'contact') {
@@ -2979,7 +3006,7 @@ function SlotMenu({
       onNotice?.('当前版本没有接入输出指令替换')
       return
     }
-    onChangeOutput(entry.kind as OutputKind, request.rungId)
+    onChangeOutput(entry.kind as OutputKind, request.rungId, request)
   }
 
   const toggleFavorite = (entry: InstructionEntry) => {
@@ -3005,9 +3032,7 @@ function SlotMenu({
           data-kind={entry.kind}
           data-family={entry.family}
           aria-label={entry.label}
-          title={output
-            ? `${entry.detail} 选择后会替换本段现有输出。`
-            : entry.detail}
+          title={output ? `${entry.detail} 插入到当前位置。` : entry.detail}
           onClick={() => pickEntry(entry)}
         >
           <span className="ll-slot-menu-symbol" aria-hidden="true">{entry.symbol}</span>
@@ -3223,18 +3248,17 @@ function SlotMenu({
               className="ll-slot-menu-action"
               disabled={!canBranch}
               aria-label="加入并联分支"
-              title={canBranch
-                ? atBranchEnd
-                  ? '在这条支路旁加入一条同级并联支路，新支路会直接回到同一汇合点'
-                  : '在这里向下打开一条并联分支，画完点右侧「合并分支」'
-                : request.chainLength === 0
-                  ? '空支路请先插入一个元件'
-                  : '主线路末尾没有可回接的位置'}
-              onClick={onBranch}
+              title="在这里向下打开一条并联分支，画完点右侧「合并分支」"
+              onClick={() => onBranch(false)}
             >
               <BranchIcon size={14} />
               <span>分支</span>
             </button>
+            {request.chain.length > 0 && request.chainLength > 0 && request.index === request.chainLength && (
+              <button type="button" role="menuitem" className="ll-slot-menu-action" onClick={() => onBranch(true)}>
+                新增同级支路
+              </button>
+            )}
             {clipboardCount > 0 && (
               <button
                 type="button"
@@ -3284,6 +3308,7 @@ export default function LadderCanvas({
   onEditDetails,
   onStartDrag,
   onRenameRung,
+  onMakeNetworkEditable,
   onInsertAt,
   onArmInsert,
   onOpenBranchAt,
@@ -3619,7 +3644,7 @@ export default function LadderCanvas({
     onInsertAt?.(slot, kind)
   }
 
-  const branchFromMenu = () => {
+  const branchFromMenu = (addSibling = false) => {
     if (!slotMenu) return
     const slot = menuSlot(slotMenu)
     closeSlotMenu(false)
@@ -3628,7 +3653,7 @@ export default function LadderCanvas({
       return
     }
     setFocusOpenBranch(true)
-    onOpenBranchAt(slot)
+    onOpenBranchAt(slot, addSibling)
   }
 
   const pasteFromMenu = () => {
@@ -3897,6 +3922,7 @@ export default function LadderCanvas({
                     onDeleteRung={onDeleteRung}
                     onMoveRung={onMoveRung}
                     onRenameRung={onRenameRung}
+                    onMakeNetworkEditable={onMakeNetworkEditable}
                     onDeleteNode={onDeleteNode}
                 />,
                 <RungDropzone

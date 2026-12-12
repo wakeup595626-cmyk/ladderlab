@@ -122,6 +122,7 @@ function expandGuardTerms(
       for (const term of current) applyContact(term, node)
       continue
     }
+    if (node.type === 'output') continue
     if (depth >= MAX_GUARD_DEPTH) {
       truncated = true
       continue
@@ -153,7 +154,11 @@ function guardFor(ctx: Ctx, rungId: string): Guard {
   const terms = [newGuardTerm()]
   const rung = ctx.program.rungs.find((item) => item.id === rungId)
   const expanded = expandGuardTerms(rung?.nodes ?? [], terms, 0)
-  const guard: Guard = { terms: expanded.terms, truncated: expanded.truncated }
+  const hasInlineOutput = (nodes: LadderNode[]): boolean => nodes.some((node) => (
+    node.type === 'output' || (node.type === 'parallel' && node.branches.some(hasInlineOutput))
+  ))
+  // 线路中途的输出不受后续触点约束，整段守卫不能用于证明互斥。
+  const guard: Guard = { terms: expanded.terms, truncated: expanded.truncated || hasInlineOutput(rung?.nodes ?? []) }
   ctx.guards.set(rungId, guard)
   return guard
 }
@@ -302,6 +307,10 @@ function validateIds(ctx: Ctx) {
     const rungLabel = `程序段“${rung.label || normalizeReference(rung.id) || '未命名'}”`
     check(rungIds, '程序段', rung.id, rungLabel)
     walkChain(rung.nodes, (node) => {
+      if (node.type === 'output') {
+        check(outputIds, '输出', node.id, `${node.kind} 输出“${node.tag || node.id}”`, rung.id, node.id)
+        return
+      }
       const label = node.type === 'contact'
         ? `${CONTACT_LABELS[node.kind]}“${node.id || '无 ID'}”`
         : `并联节点“${node.id || '无 ID'}”`
@@ -401,6 +410,9 @@ function collectInstances(ctx: Ctx) {
   const seen = new Map<string, string>()
   for (const rung of contentRungs(ctx.program)) {
     const outputs = [rung.output]
+    walkChain(rung.nodes, (node) => {
+      if (node.type === 'output') outputs.push(node)
+    })
     walkNetwork(rung.network ?? [], (node) => {
       if (node.type === 'output') outputs.push(node)
     })
@@ -780,7 +792,7 @@ function checkNetwork(ctx: Ctx, rungId: string, rung: Program['rungs'][number]) 
       return
     }
     if (node.type === 'parallel') {
-      if (node.open !== true && node.branches.some((branch) => branch.length === 0)) {
+      if (node.open !== true && node.branches.some((branch, index) => branch.length === 0 && !(node.passThrough && index === 0))) {
         warning(ctx, `并联节点“${node.id || '无 ID'}”已闭合，但包含空支路；该支路按不通电处理。`, rungId, node.id)
       }
       return
@@ -818,11 +830,15 @@ export function compile(program: Program): CompileResult {
     walkChain(rung.nodes, (node) => {
       if (node.type === 'contact') {
         checkContact(ctx, rung.id, node)
-      } else if (node.open !== true && node.branches.some((branch) => branch.length === 0)) {
+      } else if (node.type === 'output') {
+        checkOutput(ctx, rung.id, node)
+      } else if (node.open !== true && node.branches.some((branch, index) => branch.length === 0 && !(node.passThrough && index === 0))) {
         warning(ctx, `并联节点“${node.id || '无 ID'}”已闭合，但包含空支路；该支路按不通电处理。`, rung.id, node.id)
       }
     })
-    if (rung.output.kind === 'NETWORK') {
+    if (rung.terminalOpen) {
+      // 固定输出已作为普通线路元件参与校验。
+    } else if (rung.output.kind === 'NETWORK') {
       checkNetwork(ctx, rung.id, rung)
     } else {
       checkOutput(ctx, rung.id, rung.output)

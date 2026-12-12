@@ -3,6 +3,7 @@ import { parseAddress } from '../engine/address'
 import { getProfile, supportsContact, supportsOutput } from '../engine/profiles'
 import { normalizeReference } from '../engine/references'
 import { contentRungs } from '../engine/rungInvariant'
+import { outputElements } from '../engine/outputElements'
 import type {
   CompileResult,
   ContactKind,
@@ -17,7 +18,7 @@ import { FIELD_LIMITS, STRUCTURE_LIMITS } from '../lib/limits'
 import {
   addTag,
   changeContactKind,
-  changeOutputKind,
+  changeOutputKindAt,
   collapseParallel,
   deleteNode,
   deleteTag,
@@ -26,7 +27,7 @@ import {
   tagsInRung,
   tagUsageCounts,
   updateContact,
-  updateOutput,
+  updateOutputAt,
   updateTag,
   wrapInParallel,
 } from '../state/programOps'
@@ -123,8 +124,7 @@ function ContactProperties({
 }) {
   const boolTags = program.tags.filter((tag) => tag.kind === 'BOOL')
   const intTags = program.tags.filter((tag) => tag.kind === 'INT')
-  const instances = contentRungs(program)
-    .map((rung) => rung.output)
+  const instances = outputElements(program)
     .filter((output) => output.kind === 'TON' || output.kind === 'TOF' || output.kind === 'TONR' || output.kind === 'CTU')
   const boolRefs = [
     ...boolTags.map((tag) => tag.name),
@@ -294,8 +294,7 @@ function TagsPanel({
   // 变量表的结构性计算只在工程变化时重做一次。运行值刷新频率很高，
   // 旧实现会在每次刷新时把每个程序段的变量分组重新推导一遍。
   const usageCounts = useMemo(() => tagUsageCounts(program), [program])
-  const instances = useMemo(() => contentRungs(program)
-    .map((rung) => rung.output)
+  const instances = useMemo(() => outputElements(program)
     .filter((output) => {
       const name = normalizeReference(output.tag)
       return runtime.timers[name] || runtime.counters[name]
@@ -925,6 +924,7 @@ export default function Inspector({
   const editingLabel = node
     ? node.type === 'contact'
       ? `${CONTACT_NAMES[node.kind]} · ${node.tag || '未绑定'}`
+      : node.type === 'output' ? `${OUTPUT_NAMES[node.kind]} · ${node.tag || '未绑定'}`
       : `并联分支 · ${node.branches.length} 条支路`
     : rung
       ? selection?.wholeRung
@@ -1110,8 +1110,20 @@ function PropertiesPanel({
     )
   }
 
-  if (isOutput || !selectedNode) {
-    const output = selectedRung.output
+  if (selectedRung.terminalOpen && !selectedNode) {
+    return (
+      <div className="property-form">
+        <div className="property-heading">
+          <span className="property-type">程序段</span>
+          <h3>{rungCaption(program, selectedRung.id, selectedRung.label)}</h3>
+          <p>请选择线路中的元件编辑参数。</p>
+        </div>
+      </div>
+    )
+  }
+
+  if (isOutput || !selectedNode || selectedNode.type === 'output') {
+    const output = selectedNode?.type === 'output' ? selectedNode : selectedRung.output
     if (output.kind === 'NETWORK') {
       return (
         <div className="property-form">
@@ -1126,7 +1138,7 @@ function PropertiesPanel({
     const boolTags = program.tags.filter((tag) => tag.kind === 'BOOL')
     const intTags = program.tags.filter((tag) => tag.kind === 'INT')
     const supports = (kind: OutputKind) => supportsOutput(program.profile, kind)
-    const setOutput = (patch: Parameters<typeof updateOutput>[2]) => onProgram(updateOutput(program, selectedRung.id, patch))
+    const setOutput = (patch: Parameters<typeof updateOutputAt>[3]) => onProgram(updateOutputAt(program, selectedRung.id, selectedNode?.type === 'output' ? selectedPath : null, patch))
     const isTimer = isTimerKind(output.kind)
     const isInteger = ['MOVE', 'ADD', 'SUB', 'SHL', 'ROL', 'PATTERN'].includes(output.kind)
     // 移位次数上限跟着目标变量自己的位宽走：%MW 是 16 位，%MD 是 32 位。
@@ -1146,8 +1158,8 @@ function PropertiesPanel({
           {program.tags.filter((tag) => tag.kind === kind).map((tag) => (
             <option key={tag.id} value={tag.name}>{tag.name} · {tag.address}</option>
           ))}
-          {kind === 'BOOL' && allowInstances && program.rungs.filter((rung) => isTimerKind(rung.output.kind) || rung.output.kind === 'CTU').map((rung) => (
-            <option key={rung.output.id} value={`${rung.output.tag}.Q`}>{rung.output.tag}.Q</option>
+          {kind === 'BOOL' && allowInstances && outputElements(program).filter((output) => isTimerKind(output.kind) || output.kind === 'CTU').map((output) => (
+            <option key={output.id} value={`${output.tag}.Q`}>{output.tag}.Q</option>
           ))}
         </select>
       </label>
@@ -1167,7 +1179,7 @@ function PropertiesPanel({
             value={output.kind}
             onChange={(event) => {
               const kind = event.target.value as OutputKind
-              onProgram(changeOutputKind(program, selectedRung.id, kind))
+              onProgram(changeOutputKindAt(program, selectedRung.id, selectedNode?.type === 'output' ? selectedPath : null, kind))
               onNotify(`输出已切换为 ${OUTPUT_NAMES[kind]}`)
             }}
           >
@@ -1179,7 +1191,7 @@ function PropertiesPanel({
           </select>
         </label>
 
-        {isTimer || output.kind === 'CTU' ? (
+        {isTimer || output.kind === 'CTU' || output.kind === 'R_TRIG' ? (
           <label className="field">
             <span>{output.kind === 'CTU' ? '计数器实例' : '定时器实例'}</span>
             <input

@@ -63,6 +63,8 @@ export function programTextFieldIssues(program: Program): string[] {
       for (const node of nodes) {
         if (node.type === 'contact') {
           if (!withinFieldLimit('reference', node.tag)) issues.push(fieldLimitMessage('reference', node.tag))
+        } else if (node.type === 'output') {
+          checkOutput(node)
         } else {
           if (node.autoTagId && !withinFieldLimit('reference', node.autoTagId)) {
             issues.push(fieldLimitMessage('reference', node.autoTagId))
@@ -71,7 +73,6 @@ export function programTextFieldIssues(program: Program): string[] {
         }
       }
     }
-    visit(rung.nodes)
     const checkOutput = (output: OutputElement) => {
       const refs = [
         output.tag,
@@ -86,6 +87,7 @@ export function programTextFieldIssues(program: Program): string[] {
         if (ref && !withinFieldLimit('reference', ref)) issues.push(fieldLimitMessage('reference', ref))
       }
     }
+    visit(rung.nodes)
     const visitNetwork = (nodes: NetworkElement[]) => {
       for (const node of nodes) {
         if (node.type === 'contact') {
@@ -145,6 +147,9 @@ export function programStructureIssues(program: Program): string[] {
     for (const node of nodes) {
       nodeCount += 1
       if (depth > STRUCTURE_LIMITS.depth) tooDeep = true
+      if (node.type === 'output' && (node.pattern?.length ?? 0) > STRUCTURE_LIMITS.pattern) {
+        issues.push(`灯字序列最多支持 ${STRUCTURE_LIMITS.pattern} 个。`)
+      }
       if (node.type === 'parallel') {
         for (const branch of node.branches) walk(branch, depth + 1)
       }
@@ -154,6 +159,9 @@ export function programStructureIssues(program: Program): string[] {
     for (const node of nodes) {
       nodeCount += 1
       if (depth > STRUCTURE_LIMITS.depth) tooDeep = true
+      if (node.type === 'output' && (node.pattern?.length ?? 0) > STRUCTURE_LIMITS.pattern) {
+        issues.push(`灯字序列最多支持 ${STRUCTURE_LIMITS.pattern} 个。`)
+      }
       if (node.type === 'parallel') {
         for (const branch of node.branches) walkNetwork(branch, depth + 1)
       }

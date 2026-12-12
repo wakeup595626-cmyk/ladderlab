@@ -12,7 +12,7 @@ import type { LadderNode } from './types'
 export function normalizeLadderChain(chain: readonly LadderNode[]): LadderNode[] {
   const next: LadderNode[] = []
   for (const node of chain) {
-    if (node.type === 'contact') {
+    if (node.type !== 'parallel') {
       next.push(node)
       continue
     }
@@ -25,10 +25,13 @@ export function normalizeLadderChain(chain: readonly LadderNode[]): LadderNode[]
     }
 
     const kept: LadderNode[][] = []
-    for (const branch of branches) {
-      if (branch.length === 0) continue
+    for (const [index, branch] of branches.entries()) {
+      if (branch.length === 0) {
+        if (index === 0 && node.passThrough) kept.push(branch)
+        continue
+      }
       const only = branch[0]
-      if (branch.length === 1 && only.type === 'parallel' && only.open !== true) {
+      if (branch.length === 1 && only.type === 'parallel' && only.open !== true && !only.passThrough) {
         kept.push(...only.branches)
       } else {
         kept.push(branch)

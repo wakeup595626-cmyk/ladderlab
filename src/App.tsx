@@ -187,9 +187,11 @@ import {
   findOpenBranchPathForChain,
   getNodeAtPath,
   insertNodeAt,
+  insertOutputAt,
   insertNodesAt,
   insertRungCopies,
   makeContactNode,
+  makeNetworkEditable,
   moveNode,
   moveRung,
   moveRungTo,
@@ -545,6 +547,7 @@ function runtimeSignature(program: Program): string {
   const encodeNode = (node: Program['rungs'][number]['nodes'][number]): unknown => (
     node.type === 'contact'
       ? ['c', node.id, node.kind, node.tag, node.compare?.op ?? null, node.compare?.value ?? null]
+      : node.type === 'output' ? ['o', node]
       : ['p', node.id, node.open === true ? 1 : 0,
         node.branches.map((branch) => branch.map(encodeNode))]
   )
@@ -1843,7 +1846,7 @@ export default function App() {
     }
 
     // 每次粘贴都重新生成 ID，连续按 Ctrl+V 不会出现两份同 ID 的元件。
-    const result = insertNodesAt(program, target.rungId, target, cloneNodesForPaste(nodes))
+    const result = insertNodesAt(program, target.rungId, target, cloneNodesForPaste(nodes, program))
     if (!result) {
       notify('这个位置不能粘贴')
       return
@@ -2506,10 +2509,10 @@ export default function App() {
 
   // 博途式「打开分支」：在元件之后的插入点向下分叉，后续元件留在主线，
   // 新支路先作为草稿存在；画完后点支路右侧「合并分支」，再点主线的 + 闭合。
-  const openBranchAt = useCallback((slot: SlotRef) => {
-    const opened = openBranchAtSlot(program, slot.rungId, slot)
+  const openBranchAt = useCallback((slot: SlotRef, addSibling = false) => {
+    const opened = openBranchAtSlot(program, slot.rungId, slot, addSibling)
     if (!opened) {
-      notify('主线路末尾没有回接点，请在元件之间打开分支')
+      notify('这个位置不能打开分支，请先在空线路上插入元件')
       return
     }
     commit(opened.program)
@@ -2603,7 +2606,7 @@ export default function App() {
     setQuickEdit(null)
     const label = node.type === 'contact'
       ? instructionLabel('contact', node.kind)
-      : '并联分支'
+      : node.type === 'output' ? instructionLabel('output', node.kind) : '并联分支'
     notify(label + '已删除', {
       action: {
         label: '撤销',
@@ -2689,7 +2692,7 @@ export default function App() {
     selection,
   ])
 
-  const changeOutput = (kind: OutputKind, targetRungId = insertTarget?.rungId ?? null) => {
+  const changeOutput = (kind: OutputKind, targetRungId = insertTarget?.rungId ?? null, slot?: SlotRef) => {
     if (!targetRungId) {
       notify('请先在图纸上点 + 选择程序段，再选输出指令')
       return
@@ -2704,6 +2707,25 @@ export default function App() {
 
     const segment = rungSegmentLabel(program, targetRungId)
     const label = instructionLabel('output', kind)
+    const targetSlot = slot ?? (insertTarget?.rungId === targetRungId ? insertTarget : undefined)
+    const placeholderOutput = !targetRung.terminalOpen && targetRung.output.kind === 'COIL' && !targetRung.output.tag.trim()
+    const atEndOfMain = targetSlot && targetSlot.chain.length === 0 && targetSlot.index === targetRung.nodes.length
+    if (targetSlot && !(placeholderOutput && atEndOfMain)) {
+      const inserted = insertOutputAt(program, targetRungId, targetSlot, kind)
+      if (!inserted) {
+        notify('这个位置不能放置该指令', { tone: 'error' })
+        return
+      }
+      commit(inserted.program)
+      const selectionForNode = { rungId: targetRungId, path: findNodePath(inserted.program, targetRungId, inserted.nodeId) }
+      setSelection(selectionForNode)
+      advanceCursorAfter(inserted.program, targetRungId, inserted.nodeId)
+      setFavoriteTargetRungId(targetRungId)
+      setQuickEdit({ selection: selectionForNode, focusTarget: 'operand', focusToken: ++quickEditFocusTokenRef.current })
+      setMobilePanel('none')
+      notify('已插入' + label)
+      return
+    }
     if (targetRung.output.kind === kind) {
       setSelection({ rungId: targetRungId, path: null })
       setFavoriteTargetRungId(targetRungId)
@@ -2827,7 +2849,24 @@ export default function App() {
       return
     }
     if (payload.type === 'output') {
-      notify('输出指令请拖到线圈位置')
+      if (!targetRung.terminalOpen && targetRung.output.kind === 'COIL'
+        && !targetRung.output.tag.trim() && slot.chain.length === 0 && slot.index === targetRung.nodes.length) {
+        const next = changeOutputKind(program, target.rungId, payload.outputKind)
+        if (next !== program) commit(next)
+        setSelection({ rungId: target.rungId, path: null })
+        notify('已放置' + instructionLabel('output', payload.outputKind))
+        return
+      }
+      const inserted = insertOutputAt(program, target.rungId, slot, payload.outputKind)
+      if (!inserted) {
+        notify('这个位置不能放置该指令', { tone: 'error' })
+        return
+      }
+      commit(inserted.program)
+      const path = findNodePath(inserted.program, target.rungId, inserted.nodeId)
+      setSelection({ rungId: target.rungId, path })
+      advanceCursorAfter(inserted.program, target.rungId, inserted.nodeId)
+      notify('已插入' + instructionLabel('output', payload.outputKind))
       return
     }
 
@@ -2858,7 +2897,7 @@ export default function App() {
     const path = findNodePath(next, target.rungId, sourceNode.id)
     setSelection({ rungId: target.rungId, path })
     notify('元件已移到另一个程序段')
-  }, [commit, insert, mobilePanel, notify, program])
+  }, [advanceCursorAfter, commit, insert, mobilePanel, notify, program])
 
   // 触摸从指令栏或指令抽屉起拖时先收起面板，画布才会露出来接住投放。
   const drag = useDragController(handleDrop, {
@@ -4229,6 +4268,13 @@ export default function App() {
                 onDeleteRung={removeRung}
                 onMoveRung={(rungId, delta) => commit(moveRung(program, rungId, delta))}
                 onInsertAt={insertAt}
+                onMakeNetworkEditable={(rungId) => {
+                  const next = makeNetworkEditable(program, rungId)
+                  if (next === program) return
+                  commit(next)
+                  setSelection({ rungId, path: null, wholeRung: true })
+                  notify('多输出网络已转换为可编辑线路，可撤销')
+                }}
                 onDeleteNode={removeNode}
                 onArmInsert={armInsert}
                 onOpenBranchAt={openBranchAt}

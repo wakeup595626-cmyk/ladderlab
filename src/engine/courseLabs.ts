@@ -22,6 +22,8 @@ const cloneNode = (node: LadderNode): LadderNode => node.type === 'contact'
     id: uid('c'),
     ...(node.compare ? { compare: { ...node.compare } } : {}),
   }
+  : node.type === 'output'
+  ? { ...node, id: uid('x') }
   : {
     ...node,
     id: uid('par'),

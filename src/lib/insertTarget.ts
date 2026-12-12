@@ -159,7 +159,9 @@ export function resolveSlotInsertTarget(
   const rung = program.rungs[rungIndex]
   const scope = chainAt(rung.nodes, slot.chain)
   if (!scope) return null
-  if (!Number.isInteger(slot.index) || slot.index < 0 || slot.index > scope.length) return null
+  const afterOutput = slot.chain.length === 0 && !rung.terminalOpen && !rung.network?.length
+    && !isBlankRung(rung) && slot.index === scope.length + 1
+  if (!Number.isInteger(slot.index) || slot.index < 0 || (slot.index > scope.length && !afterOutput)) return null
 
   const contentIndex = contentRungs(program).findIndex((item) => item.id === rung.id)
   return {
@@ -173,7 +175,7 @@ export function resolveSlotInsertTarget(
   }
 }
 
-/** 一句话说明触点会落在哪里；输出收藏则替换整个程序段的输出。 */
+/** 一句话说明指令会落在哪里。 */
 export function describeFavoriteInsertTarget(
   program: Program,
   target: FavoriteInsertTarget | null,

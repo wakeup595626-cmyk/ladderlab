@@ -50,9 +50,11 @@ export interface ParallelNode {
   open?: boolean
   /** 打开草稿时自动新建的变量；取消这条分支且没人再引用时一并回收。 */
   autoTagId?: string
+  /** 主线为空时保留贯通导线，其余支路仍可执行指令。 */
+  passThrough?: boolean
 }
 
-export type LadderNode = ContactNode | ParallelNode
+export type LadderNode = ContactNode | ParallelNode | NetworkOutputNode
 
 export interface OutputElement {
   id: string
@@ -82,6 +84,7 @@ export interface NetworkParallelNode {
   branches: NetworkElement[][]
   open?: boolean
   autoTagId?: string
+  passThrough?: boolean
 }
 
 export type NetworkElement = ContactNode | NetworkParallelNode | NetworkOutputNode
@@ -91,6 +94,8 @@ export interface Rung {
   label: string
   nodes: LadderNode[]
   output: OutputElement
+  /** 末尾输出已移到可编辑线路中，线路末端无需额外的固定输出。 */
+  terminalOpen?: boolean
   /**
    * PPT 里一个程序段可以同时驱动多个输出。nodes 仍是母线后的串联前置条件，
    * network 保存随后的触点、并联和任意数量输出；普通单输出工程不写此字段。

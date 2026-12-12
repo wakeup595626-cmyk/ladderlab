@@ -6,6 +6,7 @@ import { looksLikeAddress, normalizeBitAddress, normalizeByteAddress, normalizeR
 import { FIELD_LIMITS } from '../lib/limits'
 import { countProgramElements } from '../lib/projectSummary'
 import { contentRungs } from '../engine/rungInvariant'
+import { outputElements } from '../engine/outputElements'
 import type {
   CompileResult,
   ContactKind,
@@ -22,13 +23,13 @@ import {
   addTag,
   cancelOpenBranchAt,
   changeContactKind,
-  changeOutputKind,
+  changeOutputKindAt,
   deleteBranch,
   ensureAddressTag,
   getNodeAtPath,
   tagAddressProblem,
   updateContact,
-  updateOutput,
+  updateOutputAt,
   updateTag,
 } from '../state/programOps'
 import { CloseIcon, GripIcon } from './Icons'
@@ -159,7 +160,11 @@ function collectRungReferences(rung: Rung): string[] {
   const walk = (nodes: LadderNode[]) => {
     for (const item of nodes) {
       if (item.type === 'contact') push(item.tag)
-      else item.branches.forEach(walk)
+      else if (item.type === 'parallel') item.branches.forEach(walk)
+      else {
+        push(item.tag); push(item.resetTag); push(item.qTag); push(item.valueTag)
+        push(item.sourceTag); push(item.pulseTag); push(item.stepTag)
+      }
     }
   }
   walk(rung.nodes)
@@ -179,6 +184,7 @@ function countRungNodes(nodes: LadderNode[]): { contacts: number; branches: numb
       total.contacts += 1
       return total
     }
+    if (node.type === 'output') return total
     total.branches += 1
     for (const branch of node.branches) {
       const nested = countRungNodes(branch)
@@ -240,7 +246,7 @@ function isInteger(kind: OutputKind): boolean {
 }
 
 function hasInstance(kind: OutputKind): boolean {
-  return isTimer(kind) || kind === 'CTU'
+  return isTimer(kind) || kind === 'CTU' || kind === 'R_TRIG'
 }
 
 /** 输入一个尚不存在的符号名时，顺手建立同类型变量，避免学生先去另一张表登记。 */
@@ -569,9 +575,8 @@ export default function QuickEditor({
   }, [])
 
   const refs = useMemo(() => {
-    const instances = program.rungs
-      .map((item) => item.output)
-      .filter((output) => hasInstance(output.kind))
+    const instances = outputElements(program)
+      .filter((output) => isTimer(output.kind) || output.kind === 'CTU')
     return {
       boolRefs: [
         ...program.tags.filter((tag) => tag.kind === 'BOOL').map((tag) => tag.name),
@@ -784,12 +789,16 @@ export default function QuickEditor({
     dockEditor()
   }
   if (!rung) return null
+  const updateOutput = (current: Program, rungId: string, patch: Parameters<typeof updateOutputAt>[3]) => (
+    updateOutputAt(current, rungId, node?.type === 'output' ? selection.path : null, patch)
+  )
 
   const contactPath = node?.type === 'contact' ? selection.path : null
 
   const title = node
     ? node.type === 'contact'
       ? `${CONTACT_NAMES[node.kind]}触点`
+      : node.type === 'output' ? OUTPUT_NAMES[node.kind]
       : node.open === true
         ? '并联分支（未闭合）'
         : '并联分支'
@@ -842,7 +851,7 @@ export default function QuickEditor({
       onProgram(updateOutput(program, rung.id, { tag: '' }))
       return
     }
-    const output = rung.output
+    const output = node?.type === 'output' ? node : rung.output
     if (hasInstance(output.kind)) {
       if (looksLikeAddress(value)) {
         onNotify('定时器或计数器这里要填实例名，例如 T1，不能填地址。')
@@ -883,7 +892,7 @@ export default function QuickEditor({
     }
   }
 
-  const output = rung.output
+  const output = node?.type === 'output' ? node : rung.output
   const outputTag = hasInstance(output.kind) ? null : tagForReference(program, output.tag)
   const outputOptions = hasInstance(output.kind) ? refs.boolRefs : isInteger(output.kind) ? refs.intRefs : refs.boolRefs
   const segmentIndex = content.findIndex((item) => item.id === rung.id)
@@ -1111,7 +1120,7 @@ export default function QuickEditor({
           </div>
         )}
 
-        {!node && (
+        {(!node || node.type === 'output') && (
           <div className="qe-body">
             <label className="qe-field">
               <span>指令类型</span>
@@ -1120,7 +1129,7 @@ export default function QuickEditor({
                 value={output.kind}
                 onChange={(event) => {
                   const kind = event.target.value as OutputKind
-                  onProgram(changeOutputKind(program, rung.id, kind))
+                  onProgram(changeOutputKindAt(program, rung.id, node?.type === 'output' ? selection.path : null, kind))
                   onNotify(`输出已切换为 ${OUTPUT_NAMES[kind]}`)
                 }}
               >
@@ -1239,9 +1248,9 @@ export default function QuickEditor({
             )}
 
             <div className="qe-actions">
-              {onDeleteOutput && (
-                <button type="button" className="qe-danger" onClick={onDeleteOutput}>
-                  删除程序段
+              {(node?.type === 'output' ? onDeleteNode : onDeleteOutput) && (
+                <button type="button" className="qe-danger" onClick={node?.type === 'output' ? onDeleteNode : onDeleteOutput}>
+                  {node?.type === 'output' ? '删除指令' : '删除程序段'}
                 </button>
               )}
             </div>

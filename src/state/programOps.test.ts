@@ -82,7 +82,7 @@ function rungOf(source: Program, id: string): Rung {
 
 function collectIds(nodes: LadderNode[]): string[] {
   return nodes.flatMap((node) => (
-    node.type === 'contact' ? [node.id] : [node.id, ...node.branches.flatMap(collectIds)]
+    node.type !== 'parallel' ? [node.id] : [node.id, ...node.branches.flatMap(collectIds)]
   ))
 }
 
@@ -534,7 +534,7 @@ describe('programOps 分支编排与批量编辑', () => {
     expect(hasOpenBranch([closed, nestedDraft])).toBe(true)
   })
 
-  it('openBranchAtSlot 可从主线起点或中间打开并联草稿，并拒绝主线末尾', () => {
+  it('openBranchAtSlot 可从主线起点、中间或末尾打开并联草稿', () => {
     const a = contact('a', 'A')
     const b = contact('b', 'B')
     const c = contact('c', 'C')
@@ -565,7 +565,18 @@ describe('programOps 分支编排与批量编辑', () => {
       type: 'parallel',
       open: true,
     })
-    expect(openBranchAtSlot(source, 'r1', { chain: [], index: 3 })).toBeNull()
+    const fromEnd = openBranchAtSlot(source, 'r1', { chain: [], index: 3 })
+    if (!fromEnd) throw new Error('主线末尾应能打开分支')
+    const endSplit = rungOf(fromEnd.program, 'r1').nodes[3]
+    if (endSplit.type !== 'parallel') throw new Error('末尾应生成并联节点')
+    expect(endSplit.branches[0]).toEqual([])
+    const mainContact = contact('main', 'A')
+    const withMain = insertNodeAt(fromEnd.program, 'r1', { chain: [3, 0], index: 0 }, mainContact)
+    const closed = closeOpenBranchAt(withMain, 'r1', [3], 1)
+    if (!closed) throw new Error('主线添加元件后应能闭合')
+    const merged = rungOf(closed, 'r1').nodes[3]
+    expect(merged.type).toBe('parallel')
+    if (merged.type === 'parallel') expect(merged.branches[0]).toEqual([mainContact])
   })
 
   it('第二条和第三条并联支路都能继续打开嵌套分支', () => {
@@ -602,7 +613,7 @@ describe('programOps 分支编排与批量编辑', () => {
     )
     const source = program([rung('r1', [root])])
 
-    const fromSecondEnd = openBranchAtSlot(source, 'r1', { chain: [0, 1], index: 1 })
+    const fromSecondEnd = openBranchAtSlot(source, 'r1', { chain: [0, 1], index: 1 }, true)
     if (!fromSecondEnd) throw new Error('第二条支路末尾应能追加同级支路')
     expect(fromSecondEnd.mode).toBe('sibling')
     expect(fromSecondEnd.parallelId).toBe('root')
@@ -618,7 +629,7 @@ describe('programOps 分支编排与批量编辑', () => {
     const fromThirdEnd = openBranchAtSlot(fromSecondEnd.program, 'r1', {
       chain: [0, 2],
       index: 1,
-    })
+    }, true)
     if (!fromThirdEnd) throw new Error('第三条支路末尾应能追加同级支路')
     expect(fromThirdEnd.mode).toBe('sibling')
     const thirdUpdated = rungOf(fromThirdEnd.program, 'r1').nodes[0]

@@ -195,13 +195,14 @@ const InlineOperandEditor = forwardRef<InlineOperandEditorHandle, InlineOperandE
   }, ref) {
     const target: OperandEditTarget | null = inlineEditTarget(program, selection)
     const rung = program.rungs.find((item) => item.id === selection.rungId) ?? null
-    const node = target?.kind === 'contact'
+    const node = target && 'path' in target && target.path
       ? getNodeAtPath(program, selection.rungId, target.path)
       : null
     const contact = node?.type === 'contact' ? node : null
+    const output = node?.type === 'output' ? node : rung?.output
     const expectedKind = target ? operandKindOf(program, selection.rungId, target) : null
     const boundTag = target ? boundTagOf(program, selection.rungId, target) : null
-    const currentReference = contact?.tag ?? (target?.kind === 'output' ? rung?.output.tag ?? '' : '')
+    const currentReference = contact?.tag ?? (target?.kind === 'output' ? output?.tag ?? '' : '')
     const parsedReference = currentReference && expectedKind
       ? parseOperandInput(currentReference, expectedKind)
       : null
@@ -220,8 +221,8 @@ const InlineOperandEditor = forwardRef<InlineOperandEditorHandle, InlineOperandE
     const selectionKey = `${selection.rungId}:${selection.path?.join('.') ?? 'output'}`
     const title = contact
       ? CONTACT_NAMES[contact.kind]
-      : rung
-        ? OUTPUT_NAMES[rung.output.kind]
+      : output
+        ? OUTPUT_NAMES[output.kind]
         : '操作数编辑'
     const kindLabel = expectedKind === 'INSTANCE'
       ? '实例'
@@ -614,7 +615,7 @@ const InlineOperandEditor = forwardRef<InlineOperandEditorHandle, InlineOperandE
         data-rung-id={selection.rungId}
         data-node-id={node?.id}
         data-node-path={selection.path?.join('.')}
-        data-output-id={target.kind === 'output' ? rung?.output.id : undefined}
+        data-output-id={target.kind === 'output' ? output?.id : undefined}
         role="group"
         aria-labelledby={titleId}
         style={position ? { left: position.point.x, top: position.point.y } : undefined}

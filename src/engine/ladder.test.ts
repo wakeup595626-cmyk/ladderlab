@@ -443,6 +443,6 @@ describe('工程操作与序列化', () => {
           rungs: [{ ...source.rungs[0], nodes: [{ type: 'unknown' }] }],
         }),
       ),
-    ).toThrow('只能是 contact 或 parallel')
+    ).toThrow('只能是 contact、parallel 或 output')
   })
 })

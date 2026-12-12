@@ -199,7 +199,7 @@ function stepNamesIn(nodes: LadderNode[], names: Set<string>): string[] {
       if (names.has(node.tag)) found.add(node.tag)
       return
     }
-    for (const branch of node.branches) branch.forEach(walk)
+    if (node.type === 'parallel') for (const branch of node.branches) branch.forEach(walk)
   }
   nodes.forEach(walk)
   return [...found]
@@ -289,7 +289,7 @@ function collectContactNames(nodes: LadderNode[], ctx: Context, onlyPositive = f
       if (ctx.stepByTag.has(node.tag)) names.add(node.tag)
       return
     }
-    for (const branch of node.branches) branch.forEach(walk)
+    if (node.type === 'parallel') for (const branch of node.branches) branch.forEach(walk)
   }
   nodes.forEach(walk)
   return [...names]
@@ -302,7 +302,7 @@ function collectContactNodes(nodes: LadderNode[]): ContactNode[] {
       out.push(node)
       return
     }
-    for (const branch of node.branches) branch.forEach(walk)
+    if (node.type === 'parallel') for (const branch of node.branches) branch.forEach(walk)
   }
   nodes.forEach(walk)
   return out
@@ -332,6 +332,7 @@ function formatNode(node: LadderNode, ctx: Context, skipSteps: boolean): string 
     if (skipSteps && ctx.stepByTag.has(node.tag)) return ''
     return formatContact(node, ctx)
   }
+  if (node.type === 'output') return ''
   const branches = node.branches
     .map((branch) => formatNodes(branch, ctx, skipSteps))
     .filter(Boolean)
@@ -362,6 +363,7 @@ function formatCondition(nodes: LadderNode[], ctx: Context, skip: Set<string>): 
       items.push(formatContact(node, ctx))
       continue
     }
+    if (node.type === 'output') continue
     const branches: string[] = []
     for (const branch of node.branches) {
       const text = formatCondition(branch, ctx, skip)
@@ -398,6 +400,7 @@ function compactNodes(nodes: LadderNode[], ctx: Context, skip: Set<string>): str
       parts.push(compactContact(node, ctx))
       continue
     }
+    if (node.type === 'output') continue
     const branches = node.branches
       .map((branch) => compactNodes(branch, ctx, skip))
       .filter(Boolean)
@@ -1254,7 +1257,7 @@ function contactPaths(nodes: LadderNode[], limit = 64): ContactNode[][] | null {
   for (const node of nodes) {
     if (node.type === 'contact') {
       paths = paths.map((path) => [...path, node])
-    } else {
+    } else if (node.type === 'parallel') {
       const alternatives: ContactNode[][] = []
       for (const branch of node.branches) {
         const expanded = contactPaths(branch, limit)
@@ -1978,6 +1981,11 @@ function coversCriticalOutputs(chart: SfcChart, ctx: Context): boolean {
 
 export function buildSfc(program: Program): SfcChart | null {
   const rungs = contentRungs(program)
+  // 现有归纳器以固定段末输出为单位；线路中还有输出时不能静默漏掉动作。
+  const hasInlineOutput = (nodes: LadderNode[]): boolean => nodes.some((node) => (
+    node.type === 'output' || (node.type === 'parallel' && node.branches.some(hasInlineOutput))
+  ))
+  if (rungs.some((rung) => hasInlineOutput(rung.nodes))) return null
   const choice = pickStepGroup(collectStepMatches(program), rungs)
   const steps = choice.steps
   const tags = new Map(program.tags.map((tag) => [tag.name, tag]))

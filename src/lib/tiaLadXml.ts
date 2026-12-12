@@ -806,7 +806,7 @@ function evaluateTree(nodes: LadderNode[], states: Map<string, boolean>): boolea
       const value = states.get(node.tag) ?? false
       return node.kind === 'NC' ? !value : value
     }
-    return node.branches.some((branch) => evaluateTree(branch, states))
+    return node.type === 'output' || node.branches.some((branch) => evaluateTree(branch, states))
   })
 }
 
